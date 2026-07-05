@@ -1,0 +1,19 @@
+# CodeMate .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 依赖锁定（不上传，用户自行 uv sync）
+uv.lock
+
+# 编辑器
+.vscode/
+.idea/
+
+# 系统
+.DS_Store
+Thumbs.db
