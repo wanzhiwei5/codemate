@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 CodeMate Agent Loop — model→tool→model 核心循环
 
@@ -15,9 +13,11 @@ CodeMate Agent Loop — model→tool→model 核心循环
   核心循环就只有 60 行核心逻辑，框架反而让调试变难。
   自己实现可以精确控制每一步的消息结构。
 """
+from __future__ import annotations
 
 import json
-from typing import Callable
+import sys
+from collections.abc import Callable
 
 from .tool_registry import ToolRegistry, ToolResult
 
@@ -121,7 +121,13 @@ def run_agent_loop(
                     print(f"\n⚠️  需要确认: {tool_name}")
                     cmd = result.pending_args.get("command", "")
                     print(f"   操作: {cmd}")
-                    confirm = input("   确认执行? [y/N] ").strip().lower()
+                    if not sys.stdin.isatty():
+                        confirm = "n"
+                    else:
+                        try:
+                            confirm = input("   确认执行? [y/N] ").strip().lower()
+                        except (EOFError, KeyboardInterrupt):
+                            confirm = "n"
                     if confirm in ("y", "yes"):
                         # 用户确认，重新执行
                         confirmed = tool_registry.execute(tool_name, result.pending_args)

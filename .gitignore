@@ -7,8 +7,8 @@ __pycache__/
 .venv/
 venv/
 
-# 依赖锁定（不上传，用户自行 uv sync）
-uv.lock
+# 依赖锁定 — 必须上传以确保可复现构建
+# uv.lock
 
 # 编辑器
 .vscode/

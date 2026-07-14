@@ -1,22 +1,26 @@
 """list_files — 列出目录内容"""
 import os
-from ..constants import IGNORE_DIRS, filter_dirs
+
+from ..constants import filter_dirs, safe_resolve_path
 from ..tool_registry import ToolDefinition, ToolResult
 
 
 def list_files(path: str = ".", max_depth: int = 2) -> ToolResult:
     """列出目录结构"""
+    safe_path = safe_resolve_path(path)
+    if safe_path is None:
+        return ToolResult(ok=False, output=f"路径被拒绝: {path}（文件浏览限制在工作目录内）")
+
     try:
-        if not os.path.isdir(path):
-            return ToolResult(ok=False, output=f"目录不存在: {path}")
+        if not os.path.isdir(safe_path):
+            return ToolResult(ok=False, output=f"目录不存在: {safe_path}")
 
         lines = []
-        base = os.path.abspath(path)
 
-        for root, dirs, files in os.walk(path):
+        for root, dirs, files in os.walk(safe_path):
             dirs[:] = filter_dirs(dirs)
 
-            rel = os.path.relpath(root, path)
+            rel = os.path.relpath(root, safe_path)
             depth = 0 if rel == "." else rel.count(os.sep) + 1
 
             if depth > max_depth:
@@ -35,7 +39,12 @@ def list_files(path: str = ".", max_depth: int = 2) -> ToolResult:
                 fpath = os.path.join(root, f)
                 try:
                     size = os.path.getsize(fpath)
-                    size_str = f"{size}B" if size < 1024 else f"{size//1024}KB" if size < 1024*1024 else f"{size//1024//1024}MB"
+                    if size < 1024:
+                        size_str = f"{size}B"
+                    elif size < 1024 * 1024:
+                        size_str = f"{size // 1024}KB"
+                    else:
+                        size_str = f"{size // 1024 // 1024}MB"
                 except OSError:
                     size_str = "?"
                 lines.append(f"{f_indent}📄 {f}  ({size_str})")

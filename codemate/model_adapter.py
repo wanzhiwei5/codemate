@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 CodeMate 模型适配器 — DeepSeek API 封装
 
@@ -16,13 +14,17 @@ CodeMate 模型适配器 — DeepSeek API 封装
   - 重试策略：指数退避 + jitter，最大 4 次
   - 滑动窗口裁剪：保留 system prompt + 最近 N 轮对话
 """
+from __future__ import annotations
 
 import json
-import time
+import logging
 import os
-from typing import Any
+import random
+import time
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 DEEPSEEK_BASE_URL = "https://api.deepseek.com"
 DEEPSEEK_MODEL = "deepseek-chat"
@@ -32,16 +34,17 @@ MAX_RETRY_DELAY = 16.0
 
 # 滑动窗口配置：保留 system + 最近 N 条消息
 MAX_HISTORY_MESSAGES = 20
-# token 粗略估算（中文约 1.5 字符/token，英文约 4 字符/token）
+# 单条消息内容截断：防止一次文件读取就把上下文撑爆
+MAX_MESSAGE_CHARS = 30000
 # Token 估算：中文约 1.5 字符/token，英文约 4 字符/token
-# 按混合文本 2.0 估算，比原来 2.5 更接近中文场景
+# 按混合文本 2.0 估算
 CHARS_PER_TOKEN = 2.0
-MAX_CONTEXT_TOKENS = 32000  # DeepSeek 上下文窗口
-TARGET_TOKENS = 28000  # 保留余量
+MAX_CONTEXT_TOKENS = 32000
+TARGET_TOKENS = 28000
 
 
 def estimate_tokens(text: str) -> int:
-    """粗略估算 token 数，不依赖 tiktoken 以保持零外部依赖"""
+    """粗略估算 token 数"""
     return int(len(text) / CHARS_PER_TOKEN)
 
 
@@ -49,12 +52,19 @@ def trim_messages(messages: list[dict]) -> list[dict]:
     """
     滑动窗口消息裁剪。
     
-    策略：保留 system prompt + 最近 N 轮对话。
-    如果仍然超长，继续丢弃最早的 user/assistant 轮次。
-    
-    这是参考了 LangChain 的 ConversationBufferWindowMemory，
-    但用 15 行代码自己实现 —— 面试时常被问到的设计决策。
+    策略：
+    1. 单条消息内容超长时直接截断
+    2. 保留 system prompt + 最近 N 轮对话
+    3. 如果仍然超长，丢弃最早的历史
     """
+    # 第一步：逐条截断超长消息
+    for m in messages:
+        content = m.get("content", "")
+        if isinstance(content, str) and len(content) > MAX_MESSAGE_CHARS:
+            m["content"] = content[:MAX_MESSAGE_CHARS] + (
+                f"\n... (内容截断，共 {len(content)} 字符)"
+            )
+
     # 分离 system message
     system_msgs = [m for m in messages if m["role"] == "system"]
     other_msgs = [m for m in messages if m["role"] != "system"]
@@ -66,8 +76,10 @@ def trim_messages(messages: list[dict]) -> list[dict]:
     result = system_msgs + other_msgs
 
     # 如果仍然超长，丢弃最早的历史
-    while estimate_tokens(json.dumps(result, ensure_ascii=False)) > TARGET_TOKENS and len(result) > len(system_msgs) + 2:
-        # 找到第一个非 system 消息丢弃
+    while (
+        estimate_tokens(json.dumps(result, ensure_ascii=False)) > TARGET_TOKENS
+        and len(result) > len(system_msgs) + 2
+    ):
         for i, m in enumerate(result):
             if m["role"] != "system":
                 result.pop(i)
@@ -102,6 +114,16 @@ class ModelAdapter:
         self.base_url = base_url
         self.tools_schema = tools_schema or []
         self.verbose = verbose
+        self._client = httpx.Client(timeout=60.0)
+
+    def close(self):
+        if self._client:
+            self._client.close()
+
+    @property
+    def masked_key(self) -> str:
+        k = self.api_key
+        return k[:6] + "****" + k[-4:] if len(k) > 12 else "****"
 
     def _build_payload(self, messages: list[dict]) -> dict:
         """构建 API 请求 payload"""
@@ -130,20 +152,15 @@ class ModelAdapter:
         }
 
         if self.verbose:
-            print(f"\n{'─'*50}")
-            print(f"[API] POST {url}")
-            print(f"[API] model={self.model}")
-            print(f"[API] messages={len(payload['messages'])} 条")
-            if payload.get("tools"):
-                print(f"[API] tools={[t['function']['name'] for t in payload['tools']]}")
-            print(f"{'─'*50}")
+            tool_names = [t['function']['name'] for t in payload.get('tools', [])]
+            logger.info("POST %s | model=%s | messages=%d | tools=%s",
+                        url, self.model, len(payload['messages']), tool_names)
 
         last_error = None
         for attempt in range(MAX_RETRIES + 1):
             try:
-                with httpx.Client(timeout=60.0) as client:
-                    response = client.post(url, json=payload, headers=headers)
-                
+                response = self._client.post(url, json=payload, headers=headers)
+
                 if response.status_code == 200:
                     return response.json()
 
@@ -151,22 +168,19 @@ class ModelAdapter:
                 if response.status_code in (429,) or 500 <= response.status_code < 600:
                     last_error = f"HTTP {response.status_code}: {response.text[:200]}"
                     delay = min(BASE_RETRY_DELAY * (2 ** attempt), MAX_RETRY_DELAY)
-                    # 加 jitter（±25%）
-                    import random
                     delay = delay * (0.75 + random.random() * 0.5)
-                    if self.verbose:
-                        print(f"[重试] 第 {attempt + 1} 次失败 ({last_error})，{delay:.1f}s 后重试...")
+                    logger.warning("重试 #%d: %s，%.1fs 后重试...", attempt + 1, last_error, delay)
                     time.sleep(delay)
                     continue
 
                 # 不可重试的错误（400/401/403/404）
-                raise RuntimeError(f"API 请求失败: HTTP {response.status_code}\n{response.text[:300]}")
+                msg = f"API 请求失败: HTTP {response.status_code}\n{response.text[:300]}"
+                raise RuntimeError(msg)
 
             except httpx.TimeoutException:
                 last_error = "请求超时"
                 delay = min(BASE_RETRY_DELAY * (2 ** attempt), MAX_RETRY_DELAY) * 2
-                if self.verbose:
-                    print(f"[重试] 超时，{delay:.1f}s 后重试...")
+                logger.warning("超时重试 #%d，%.1fs 后重试...", attempt + 1, delay)
                 time.sleep(delay)
                 continue
 
@@ -200,12 +214,12 @@ class ModelAdapter:
         content = message.get("content") or ""
         tool_calls = message.get("tool_calls")
 
-        # 记录 token 用量（面试时可主动提及你在跟踪这个指标）
         usage = data.get("usage", {})
         if self.verbose:
-            print(f"[Token] 输入={usage.get('prompt_tokens', '?')}  "
-                  f"输出={usage.get('completion_tokens', '?')}  "
-                  f"总计={usage.get('total_tokens', '?')}")
+            logger.info("Token 输入=%s  输出=%s  总计=%s",
+                        usage.get('prompt_tokens', '?'),
+                        usage.get('completion_tokens', '?'),
+                        usage.get('total_tokens', '?'))
 
         # 4. 判断返回类型
         if tool_calls:

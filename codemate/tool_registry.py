@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 CodeMate 工具注册表 — 统一工具定义、校验、执行
 
@@ -12,15 +10,19 @@ CodeMate 工具注册表 — 统一工具定义、校验、执行
   关键决策：不用 LangChain 的 Tool 类，自己定义这个数据结构，
   因为核心就是 name + description + JSON Schema + 一个函数。
 """
+from __future__ import annotations
 
-import json
-from typing import Any, Callable
+from collections.abc import Callable
 
 
 class ToolResult:
     """工具执行结果，统一格式供 Agent Loop 消费"""
 
-    def __init__(self, ok: bool, output: str, await_user: bool = False, pending_args: dict | None = None):
+    def __init__(
+        self, ok: bool, output: str,
+        await_user: bool = False,
+        pending_args: dict | None = None,
+    ):
         self.ok = ok
         self.output = output
         self.await_user = await_user

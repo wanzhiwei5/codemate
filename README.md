@@ -26,6 +26,7 @@
     ▼
 ┌──────────────────────────────────────────────────────┐
 │  CLI 入口 (cli.py)                                    │
+│   → 隐私提示 / 日志配置                               │
 │   → 构建 system prompt（含 Repo Map 项目结构感知）     │
 │   → 初始化 ToolRegistry + ModelAdapter                │
 └──────────────────┬───────────────────────────────────┘
@@ -45,11 +46,13 @@
     ┌──────────────┼──────────────┐
     ▼              ▼              ▼
 ┌──────────┐ ┌──────────┐ ┌──────────────┐
-│  工具     │ │ 模型适配器 │ │  项目感知     │
-│  Registry │ │ DeepSeek │ │  Repo Map    │
-│  5 个工具  │ │ API      │ │  目录结构扫描  │
-│          │ │ 重试/裁剪 │ │  .gitignore   │
-│          │ │ Token管理 │ │  硬截断       │
+│  工具     │ │ 模型适配器 │ │  安全层       │
+│  Registry │ │ DeepSeek │ │               │
+│  5 个工具  │ │ API      │ │  路径沙箱     │
+│          │ │ 重试/裁剪 │ │  敏感文件拦截  │
+│          │ │ 连接池    │ │  命令黑名单    │
+│          │ │ Token管理 │ │  输出截断     │
+│          │ │          │ │  环境清理      │
 └──────────┘ └──────────┘ └──────────────┘
 ```
 
@@ -59,13 +62,14 @@
 
 | 组件 | 文件 | 行数 | 职责 |
 |------|------|:----:|------|
-| **Agent Loop** | `agent_loop.py` | 80 | model→tool→model 循环，工具错误重试 |
-| **ToolRegistry** | `tool_registry.py` | 60 | 工具注册/查找/校验/执行 |
-| **ModelAdapter** | `model_adapter.py` | 120 | DeepSeek API 封装，指数退避重试 |
-| **PromptBuilder** | `prompt_builder.py` | 50 | 多源 system prompt 组装 |
-| **Repo Map** | `repo_map.py` | 60 | 项目目录结构扫描，注入 LLM 上下文 |
-| **5 个工具** | `tools/*.py` | 150 | read_file / edit_file / search_code / list_files / run_command |
-| **CLI** | `cli.py` | 120 | 入口 + verbose 调试模式 |
+| **Agent Loop** | `agent_loop.py` | 150 | model→tool→model 循环，工具错误重试，用户确认 |
+| **ToolRegistry** | `tool_registry.py` | 120 | 工具注册/查找/校验/执行 |
+| **ModelAdapter** | `model_adapter.py` | 240 | DeepSeek API 封装，指数退避重试，连接池复用 |
+| **PromptBuilder** | `prompt_builder.py` | 66 | 多源 system prompt 组装 |
+| **Repo Map** | `repo_map.py` | 93 | 项目目录结构扫描，注入 LLM 上下文 |
+| **5 个工具** | `tools/*.py` | 420 | read_file / edit_file / search_code / list_files / run_command |
+| **CLI** | `cli.py` | 240 | 入口 + verbose 调试模式 + 隐私提示 |
+| **安全层** | `constants.py` | 100 | 路径沙箱 / 敏感文件黑名单 / 命令黑名单 / 环境清理 |
 
 ---
 
@@ -90,19 +94,23 @@
 
 ### 4. 怎么防止危险命令？
 
-> 两层防护：
-> 1. **黑名单拦截**：`rm -rf /`、`sudo`、`mkfs` 等直接拒绝
-> 2. **执行前确认**：危险命令要求用户输入 y/n
+> 四层防护：
+> 1. **命令长度限制**：超 10K 字符直接拒绝
+> 2. **黑名单拦截**：`rm -rf /`、`sudo`、`mkfs` 等直接拒绝
+> 3. **环境清理**：子进程自动移除 `DEEPSEEK_API_KEY` 等敏感环境变量
+> 4. **执行前确认**：高风险命令要求用户输入 y/n，非 TTY 环境自动拒绝
 
-### 5. Repo Map 怎么工作的？
+### 5. 怎么保护隐私？
 
-> 扫描项目目录，用 `.gitignore` + 硬编码规则过滤依赖目录，
-> 输出紧凑目录树（硬截断 1000 字符）注入 system prompt，
-> 让 LLM 第一次就能看到项目骨架。
+> - **路径沙箱**：所有文件工具限定工作目录内，防止路径穿越
+> - **敏感文件拦截**：`.env`、私钥、凭据文件等自动阻止读取
+> - **输出脱敏**：命令输出中 API Key、密码、私钥被 `****` 替换
+> - **启动提示**：首次运行打印隐私警告，用户知情
 
 ### 6. 上下文窗口怎么管理？
 
 > 滑动窗口裁剪：保留 system prompt + 最近 20 条消息。
+> 单条消息超 30K 字符时自动截断。
 > 如果仍然超长，继续丢弃最早的历史消息。
 
 ---
@@ -110,9 +118,9 @@
 ## 快速开始
 
 ```bash
-# 1. 配置 API Key
-export DEEPSEEK_API_KEY=sk-xxx    # Linux/Mac
-set DEEPSEEK_API_KEY=sk-xxx       # Windows
+# 1. 复制环境变量模板
+cp .env.example .env
+# 编辑 .env，填入 DEEPSEEK_API_KEY
 
 # 2. 运行
 uv run --directory codemate python -m codemate "帮我看看这个项目"
@@ -123,49 +131,42 @@ uv run --directory codemate python -m codemate --verbose "搜索所有 Python �
 
 ---
 
-## 演示
-
-```bash
-$ uv run --directory codemate python -m codemate "列出当前目录结构"
-
-🔧 调用工具: list_files
-✅ list_files → 返回项目结构...
-
-💡 CodeMate:
-当前目录包含以下文件：
-- codemate/  # 主代码包
-  - agent_loop.py  # Agent 循环
-  - model_adapter.py  # 模型适配器
-  - tool_registry.py  # 工具注册表
-  ...
-```
-
----
-
 ## 项目结构
 
 ```
 codemate/
 ├── pyproject.toml              # 唯一依赖: httpx
+├── .env.example                # 环境变量模板
 ├── codemate/
-│   ├── cli.py                  # CLI 入口 + 参数解析
-│   ├── agent_loop.py           # ⭐ 核心 Agent 循环
+│   ├── cli.py                  # CLI 入口 + 参数解析 + 隐私提示
+│   ├── agent_loop.py           # ⭐ 核心 Agent 循环（非 TTY 保护）
 │   ├── tool_registry.py        # ⭐ 工具注册表
-│   ├── model_adapter.py        # DeepSeek API 封装
+│   ├── model_adapter.py        # DeepSeek API 封装（连接池复用）
 │   ├── prompt_builder.py       # System Prompt 组装
 │   ├── repo_map.py             # 项目结构感知
+│   ├── constants.py            # 路径沙箱 / 敏感文件黑名单 / 共享常量
+│   ├── py.typed                # PEP 561 类型标记
 │   └── tools/
-│       ├── read_file.py        # 读文件
-│       ├── edit_file.py        # SEARCH/REPLACE 编辑
-│       ├── search_code.py      # 代码搜索
-│       ├── list_files.py       # 目录浏览
-│       └── run_command.py      # 命令执行（安全黑名单）
+│       ├── read_file.py        # 读文件（沙箱 + 敏感拦截 + 截断）
+│       ├── edit_file.py        # SEARCH/REPLACE 编辑（沙箱保护）
+│       ├── search_code.py      # 代码搜索（沙箱 + 敏感跳过）
+│       ├── list_files.py       # 目录浏览（沙箱保护）
+│       └── run_command.py      # 命令执行（4 层安全防护 + 输出脱敏）
 ├── tests/
-│   └── test_agent.py           # 14 个测试用例
+│   └── test_agent.py           # 20 个测试用例
 └── README.md
 ```
 
-**总代码量：约 500 行**（不含测试）
+**总代码量：约 1300 行**（含测试约 1700 行）
+
+---
+
+## 测试
+
+```bash
+pytest tests/ -v
+# 20 passed
+```
 
 ---
 

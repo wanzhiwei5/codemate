@@ -13,12 +13,27 @@ CodeMate CLI 入口 — 把一切串起来
   --verbose 模式展示每一步的 API 调用细节，方便演示和调试。
 """
 
-import os
-import sys
 import argparse
+import logging
+import os
 import re
+import sys
 
-# 匹配 max_steps 终止消息的正则（用于下一轮清理）
+from .agent_loop import run_agent_loop
+from .model_adapter import ModelAdapter
+from .prompt_builder import build_system_prompt
+from .repo_map import build_repo_map
+from .tool_registry import ToolRegistry
+from .tools import BUILTIN_TOOLS
+
+logging.basicConfig(
+    level=logging.WARNING,
+    format="[%(levelname)s] %(message)s",
+    stream=sys.stderr,
+)
+logger = logging.getLogger(__name__)
+
+# 匹配 max_steps 终止消息的正则
 MAX_STEPS_PATTERN = re.compile(r"已达到最大工具调用步数限制")
 
 
@@ -29,13 +44,6 @@ def pop_max_steps_message(messages: list[dict]) -> list[dict]:
             and MAX_STEPS_PATTERN.search(messages[-1].get("content", ""))):
         return messages[:-1]
     return messages
-
-from .tool_registry import ToolRegistry
-from .model_adapter import ModelAdapter
-from .agent_loop import run_agent_loop
-from .prompt_builder import build_system_prompt
-from .repo_map import build_repo_map
-from .tools import BUILTIN_TOOLS
 
 
 def parse_args() -> argparse.Namespace:
@@ -81,8 +89,8 @@ def parse_args() -> argparse.Namespace:
 def print_banner(verbose: bool):
     """打印启动横幅"""
     print(f"{'='*50}")
-    print(f"  CodeMate — 轻量终端 AI 编码助手")
-    print(f"  Agent Loop | Tool Calling | DeepSeek API")
+    print("  CodeMate — 轻量终端 AI 编码助手")
+    print("  Agent Loop | Tool Calling | DeepSeek API")
     print(f"{'='*50}")
     print(f"  模式: {'详细模式' if verbose else '普通模式'}")
     print()
@@ -90,6 +98,14 @@ def print_banner(verbose: bool):
 
 def main():
     args = parse_args()
+
+    # 0. 配置日志级别
+    if args.verbose:
+        logging.getLogger().setLevel(logging.INFO)
+
+    print("⚠️  隐私提示: 文件内容和命令输出将被发送至 LLM API，"
+          "请勿处理包含敏感信息的项目。", file=sys.stderr)
+    print("     .env、密钥文件等敏感文件已被自动拦截。\n", file=sys.stderr)
 
     # 1. 初始化工具注册表
     tool_registry = ToolRegistry()
@@ -115,12 +131,11 @@ def main():
     system_prompt = build_system_prompt(cwd, tool_registry, repo_map)
 
     if args.verbose:
-        print(f"[System Prompt 长度: {len(system_prompt)} 字符]")
+        logger.info("System Prompt 长度: %d 字符", len(system_prompt))
         if repo_map:
-            print(f"[Repo Map: 已注入 ({len(repo_map)} 字符)]")
+            logger.info("Repo Map: 已注入 (%d 字符)", len(repo_map))
         else:
-            print("[Repo Map: 已跳过]")
-        print()
+            logger.info("Repo Map: 已跳过")
 
     # 5. 获取用户输入
     if args.message:
@@ -150,33 +165,27 @@ def main():
             {"role": "user", "content": user_msg},
         ]
 
-        if args.verbose:
-            print(f"\n{'─'*50}")
-            print(f"用户: {user_msg}")
-            print(f"{'─'*50}")
-
         def on_tool_start(name, args_dict):
-            print(f"\n🔧 调用工具: {name}")
-            print(f"   参数: {args_dict}")
+            logger.info("🔧 调用工具: %s  参数: %s", name, args_dict)
 
         def on_tool_result(name, output, is_error):
             status = "❌" if is_error else "✅"
             preview = output[:200].replace("\n", " ")
             if len(output) > 200:
                 preview += "..."
-            print(f"   {status} {name} → {preview}")
+            logger.info("   %s %s → %s", status, name, preview)
 
         def on_step(step, msg_count, status):
             if args.verbose:
-                print(f"\n  [步 {step + 1}] 消息数={msg_count}, {status}")
+                logger.info("[步 %d] 消息数=%d, %s", step + 1, msg_count, status)
 
         messages = run_agent_loop(
             model_adapter=model_adapter,
             tool_registry=tool_registry,
             messages=messages,
             max_steps=args.max_steps,
-            on_tool_start=on_tool_start if args.verbose else None,
-            on_tool_result=on_tool_result if args.verbose else None,
+            on_tool_start=on_tool_start,
+            on_tool_result=on_tool_result,
             on_step=on_step,
         )
 
@@ -184,7 +193,7 @@ def main():
         final = messages[-1]
         if final["role"] == "assistant":
             print(f"\n{'='*50}")
-            print(f"💡 CodeMate:\n")
+            print("💡 CodeMate:\n")
             print(final["content"])
             print(f"\n{'='*50}")
 
@@ -212,8 +221,8 @@ def main():
                     tool_registry=tool_registry,
                     messages=messages,
                     max_steps=args.max_steps,
-                    on_tool_start=on_tool_start if args.verbose else None,
-                    on_tool_result=on_tool_result if args.verbose else None,
+                    on_tool_start=on_tool_start,
+                    on_tool_result=on_tool_result,
                     on_step=on_step,
                 )
 

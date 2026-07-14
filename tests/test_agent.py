@@ -7,7 +7,6 @@ CodeMate 测试 — 覆盖核心组件
   - Agent Loop：mock httpx 模拟 3 种场景
 """
 
-import os
 import sys
 import tempfile
 from pathlib import Path
@@ -15,8 +14,7 @@ from pathlib import Path
 # 确保能导入 codemate
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from codemate.tool_registry import ToolRegistry, ToolDefinition, ToolResult
-
+from codemate.tool_registry import ToolDefinition, ToolRegistry, ToolResult
 
 # ═══════════════════ ToolRegistry 测试 ═══════════════════
 
@@ -96,8 +94,9 @@ def test_tool_execute_runtime_error():
 
 # ═══════════════════ 工具函数测试 ═══════════════════
 
-def test_list_files(tmp_path):
+def test_list_files(tmp_path, monkeypatch):
     """list_files 应返回目录结构"""
+    monkeypatch.chdir(tmp_path)
     from codemate.tools.list_files import list_files
 
     # 创建测试文件
@@ -115,8 +114,9 @@ def test_list_files(tmp_path):
     assert "__pycache__" not in result.output  # 应该被跳过
 
 
-def test_read_file(tmp_path):
+def test_read_file(tmp_path, monkeypatch):
     """read_file 应返回文件内容"""
+    monkeypatch.chdir(tmp_path)
     from codemate.tools.read_file import read_file
 
     f = tmp_path / "test.txt"
@@ -133,11 +133,12 @@ def test_read_file_not_found():
 
     result = read_file("/nonexistent/file.txt")
     assert not result.ok
-    assert "不存在" in result.output
+    assert "路径被拒绝" in result.output or "不存在" in result.output
 
 
-def test_edit_file(tmp_path):
+def test_edit_file(tmp_path, monkeypatch):
     """SEARCH/REPLACE 编辑文件"""
+    monkeypatch.chdir(tmp_path)
     from codemate.tools.edit_file import edit_file
 
     f = tmp_path / "test.py"
@@ -151,8 +152,9 @@ def test_edit_file(tmp_path):
     assert "print('keep')" in content
 
 
-def test_edit_file_not_found(tmp_path):
+def test_edit_file_not_found(tmp_path, monkeypatch):
     """SEARCH 文本不存在时应返回错误"""
+    monkeypatch.chdir(tmp_path)
     from codemate.tools.edit_file import edit_file
 
     f = tmp_path / "test.py"
@@ -181,8 +183,9 @@ def test_run_command_dangerous_blocked():
     assert "安全拦截" in result.output
 
 
-def test_search_code(tmp_path):
+def test_search_code(tmp_path, monkeypatch):
     """search_code 应能找到匹配的文本"""
+    monkeypatch.chdir(tmp_path)
     from codemate.tools.search_code import search_code
 
     (tmp_path / "hello.py").write_text("def greet():\n    print('hello')")
@@ -340,7 +343,8 @@ def test_pop_max_steps_message_empty():
     """空列表和单条消息不应报错"""
     from codemate.cli import pop_max_steps_message
     assert pop_max_steps_message([]) == []
-    assert pop_max_steps_message([{"role": "user", "content": "hi"}]) == [{"role": "user", "content": "hi"}]
+    result = pop_max_steps_message([{"role": "user", "content": "hi"}])
+    assert result == [{"role": "user", "content": "hi"}]
 
 
 # ═══════════════════ 入口 ═══════════════════

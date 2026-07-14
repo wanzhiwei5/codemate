@@ -1,38 +1,42 @@
 """search_code — 在文件中搜索文本（grep）"""
-import os
 import fnmatch
-from ..tool_registry import ToolDefinition, ToolResult
+import os
 
-from ..constants import IGNORE_DIRS, TEXT_EXTENSIONS, filter_dirs
+from ..constants import TEXT_EXTENSIONS, filter_dirs, is_sensitive_file, safe_resolve_path
+from ..tool_registry import ToolDefinition, ToolResult
 
 
 def search_code(pattern: str, path: str = ".", include: str | None = None) -> ToolResult:
     """在文件中搜索文本模式"""
+    safe_path = safe_resolve_path(path)
+    if safe_path is None:
+        return ToolResult(ok=False, output=f"路径被拒绝: {path}（搜索限制在工作目录内）")
+
     if include is None:
         include = ";".join(TEXT_EXTENSIONS)
     try:
         extensions = [e.strip() for e in include.split(";") if e.strip()]
         matches = []
 
-        for root, dirs, files in os.walk(path):
+        for root, dirs, files in os.walk(safe_path):
             dirs[:] = filter_dirs(dirs)
 
             for f in files:
-                # 检查扩展名是否匹配
                 if not any(fnmatch.fnmatch(f, ext) for ext in extensions):
                     continue
 
                 fpath = os.path.join(root, f)
+                if is_sensitive_file(fpath):
+                    continue
                 try:
-                    with open(fpath, "r", encoding="utf-8", errors="replace") as fp:
+                    with open(fpath, encoding="utf-8", errors="replace") as fp:
                         for lineno, line in enumerate(fp, 1):
                             if pattern in line:
-                                rel = os.path.relpath(fpath, path)
+                                rel = os.path.relpath(fpath, safe_path)
                                 matches.append(f"{rel}:{lineno}: {line.rstrip()[:200]}")
                 except (OSError, UnicodeDecodeError):
                     continue
 
-                # 限制结果数量
                 if len(matches) > 50:
                     matches.append("... (结果超过50条，已截断)")
                     break
@@ -62,7 +66,8 @@ search_code_tool = ToolDefinition(
             },
             "include": {
                 "type": "string",
-                "description": "文件扩展名过滤，分号分隔，默认 *.py;*.md;*.txt;*.json;*.yaml;*.yml;*.toml",
+                "description": "文件扩展名过滤，分号分隔，"
+                               "默认 *.py;*.md;*.txt;*.json;*.yaml;*.yml;*.toml",
             },
         },
         "required": ["pattern"],

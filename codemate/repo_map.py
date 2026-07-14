@@ -15,7 +15,7 @@ CodeMate Repo Map — 项目结构感知
 
 import os
 
-from .constants import IGNORE_DIRS, IGNORE_FILES, filter_dirs
+from .constants import IGNORE_FILES, filter_dirs
 
 MAX_DEPTH = 3
 MAX_CHARS = 1000  # Repo Map 硬截断上限，防止撑爆上下文
@@ -30,7 +30,7 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
     cwd = os.path.abspath(cwd)
     lines = []
     entry_count = 0
-    MAX_ENTRIES = 80
+    max_entries = 80
 
     for root, dirs, files in os.walk(cwd):
         # 跳过忽略目录
@@ -50,8 +50,8 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
         indent = "  " * depth
 
         # 限制总条目数
-        if entry_count >= MAX_ENTRIES:
-            lines.append(f"{indent}... (项目较大，仅显示前 {MAX_ENTRIES} 条)")
+        if entry_count >= max_entries:
+            lines.append(f"{indent}... (项目较大，仅显示前 {max_entries} 条)")
             break
 
         lines.append(f"{indent}{display}")
@@ -62,7 +62,7 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
             if f in IGNORE_FILES or f.startswith("."):
                 continue
 
-            if entry_count >= MAX_ENTRIES:
+            if entry_count >= max_entries:
                 lines.append(f"{indent}  ... (超出显示上限)")
                 break
 
