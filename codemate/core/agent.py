@@ -154,7 +154,21 @@ class Agent:
                     approved = await self.sink.ask_confirmation(
                         f"执行 {tc['name']}？\n{result['output']}\n[y/n]: "
                     )
-                    if not approved:
+                    if approved:
+                        confirmed_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+                        confirmed_args["confirm"] = True
+                        result = await self._dispatch_tool(
+                            tc["name"], confirmed_args,
+                            ToolContext(
+                                workspace=str(ctx.workspace),
+                                session_id=ctx.session_id,
+                                security=self.security_context,
+                            ),
+                        )
+                        results[i] = (tc, result)
+                        if result["ok"]:
+                            self.sink.on_tool_result(tc["id"], tc["name"], result)
+                    else:
                         results[i] = (tc, ToolResult(ok=False, output="用户取消操作"))
                         self.sink.on_tool_error(tc["id"], tc["name"], Exception("用户取消"))
 

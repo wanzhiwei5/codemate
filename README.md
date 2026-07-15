@@ -184,3 +184,5 @@ pytest tests/ -v
 
 - [MiniCode](https://github.com/LiuMengxuan04/MiniCode) — 轻量 Claude Code 实现（TypeScript）
 - [Aider](https://github.com/Aider-AI/aider) — AI 结对编程工具（Python）
+
+## Test

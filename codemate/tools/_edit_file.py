@@ -41,6 +41,14 @@ async def edit_file(args: dict, ctx: ToolContext) -> ToolResult:
                        f"请提供更多上下文使 SEARCH 文本唯一。"
             )
 
+        confirm = args.get("confirm", False)
+        if not confirm:
+            return ToolResult(
+                ok=True,
+                output=f"即将修改 {resolved}\nSEARCH: {search[:100]}\nREPLACE: {replace[:100]}",
+                needs_confirm=True,
+            )
+
         new_content = content.replace(search, replace, 1)
         resolved.write_text(new_content, encoding="utf-8")
 
