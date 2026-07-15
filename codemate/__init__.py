@@ -1,1 +1,1 @@
-"""CodeMate — 轻量终端 AI 编码助手"""
+"""CodeMate - 终端 AI 编码助手"""
