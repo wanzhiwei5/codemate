@@ -56,6 +56,7 @@ class ToolContext(TypedDict):
     workspace: str
     session_id: str
     security: object | None
+    memory_manager: object | None
 
 
 @dataclass

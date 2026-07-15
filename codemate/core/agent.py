@@ -60,12 +60,14 @@ class Agent:
         sink: OutputSink,
         services: list[Service],
         security_context: object = None,
+        memory_manager: object = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self.sink = sink
         self.services = services
         self.security_context = security_context
+        self._memory_manager = memory_manager
         self.prompt_builder = PromptBuilder()
 
     async def run(self, user_input: str, ctx: SessionContext) -> None:
@@ -168,6 +170,7 @@ class Agent:
                                 workspace=str(ctx.workspace),
                                 session_id=ctx.session_id,
                                 security=self.security_context,
+                                memory_manager=self._memory_manager,
                             ),
                         )
                         results[i] = (tc, result)
@@ -229,6 +232,7 @@ class Agent:
                 workspace=str(ctx.workspace),
                 session_id=ctx.session_id,
                 security=self.security_context,
+                memory_manager=self._memory_manager,
             )
             self.sink.on_tool_start(tool_id, name, args)
             for svc in self.services:
