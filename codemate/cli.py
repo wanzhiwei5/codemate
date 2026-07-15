@@ -11,7 +11,11 @@ from pathlib import Path
 from .core.agent import Agent
 from .core.security import SecurityContext
 from .core.types import SessionContext
+from .memory.embedder import OpenAIEmbedder
+from .memory.manager import MemoryManager
+from .memory.repository import SqliteRepository
 from .models.openai_compatible import OpenAiCompatibleProvider
+from .services.memory_service import MemoryService
 from .services.telemetry import TelemetryService
 from .sinks.terminal import TerminalOutput
 from .tools.builtin import BuiltinToolProvider
@@ -53,7 +57,16 @@ def main() -> None:
     sink = TerminalOutput()
     services = [TelemetryService()]
     security = SecurityContext(workspace)
-    agent = Agent(model, tools, sink, services, security_context=security)
+
+    if os.environ.get("CODEMENT_EMBEDDINGS"):
+        repo = SqliteRepository(".codemate/memory.db")
+        embedder = OpenAIEmbedder(base_url, api_key)
+        manager = MemoryManager(repo, embedder)
+        services.insert(0, MemoryService(manager, model, str(workspace)))
+    else:
+        manager = None
+
+    agent = Agent(model, tools, sink, services, security_context=security, memory_manager=manager)
 
     prompt = " ".join(args.prompt) if args.prompt else None
     if prompt:
