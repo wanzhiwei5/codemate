@@ -1,26 +1,31 @@
 """list_files — 列出目录内容"""
 import os
+from pathlib import Path
+from ..constants import filter_dirs
+from ..core.types import ToolResult, ToolContext
 
-from ..constants import filter_dirs, safe_resolve_path
-from ..tool_registry import ToolDefinition, ToolResult
 
+async def list_files(args: dict, ctx: ToolContext) -> ToolResult:
+    path = args.get("path", ".")
+    max_depth = args.get("max_depth", 2)
 
-def list_files(path: str = ".", max_depth: int = 2) -> ToolResult:
-    """列出目录结构"""
-    safe_path = safe_resolve_path(path)
-    if safe_path is None:
-        return ToolResult(ok=False, output=f"路径被拒绝: {path}（文件浏览限制在工作目录内）")
+    security = ctx.get("security")
+    try:
+        resolved = security.safe_resolve_path(path) if security else Path(ctx["workspace"]) / path
+    except Exception as e:
+        return ToolResult(ok=False, output=str(e))
 
     try:
-        if not os.path.isdir(safe_path):
-            return ToolResult(ok=False, output=f"目录不存在: {safe_path}")
+        resolved_str = str(resolved)
+        if not os.path.isdir(resolved_str):
+            return ToolResult(ok=False, output=f"目录不存在: {resolved_str}")
 
         lines = []
 
-        for root, dirs, files in os.walk(safe_path):
+        for root, dirs, files in os.walk(resolved_str):
             dirs[:] = filter_dirs(dirs)
 
-            rel = os.path.relpath(root, safe_path)
+            rel = os.path.relpath(root, resolved_str)
             depth = 0 if rel == "." else rel.count(os.sep) + 1
 
             if depth > max_depth:
@@ -53,23 +58,3 @@ def list_files(path: str = ".", max_depth: int = 2) -> ToolResult:
 
     except Exception as e:
         return ToolResult(ok=False, output=f"列出目录失败: {e}")
-
-
-list_files_tool = ToolDefinition(
-    name="list_files",
-    description="列出目录中的文件和子目录。默认深度2层，跳过隐藏目录和依赖目录。",
-    parameters={
-        "type": "object",
-        "properties": {
-            "path": {
-                "type": "string",
-                "description": "要列出的目录路径，默认当前目录",
-            },
-            "max_depth": {
-                "type": "integer",
-                "description": "最大递归深度，默认2",
-            },
-        },
-    },
-    fn=list_files,
-)
