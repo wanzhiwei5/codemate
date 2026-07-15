@@ -6,7 +6,6 @@ import asyncio
 import logging
 import os
 import sys
-import uuid
 from pathlib import Path
 
 from .core.agent import Agent
@@ -64,7 +63,7 @@ def main() -> None:
 
 
 async def interactive_loop(agent: Agent, base_ctx: SessionContext) -> None:
-    print("CodeMate 2.0 — 输入 /help 查看帮助，/exit 退出")
+    print("CodeMate 2.0 — 输入 /help 查看帮助，/exit 退出, /clear 清除记忆")
     while True:
         try:
             user_input = input("\n> ").strip()
@@ -73,12 +72,12 @@ async def interactive_loop(agent: Agent, base_ctx: SessionContext) -> None:
         if not user_input: continue
         if user_input == "/exit": break
         if user_input == "/help":
-            print("命令: /exit 退出 | /help 帮助"); continue
-        ctx = SessionContext(
-            session_id=uuid.uuid4().hex[:8], workspace=base_ctx.workspace,
-            config=base_ctx.config, memory=dict(base_ctx.memory),
-        )
-        await agent.run(user_input, ctx)
+            print("命令: /exit 退出 | /help 帮助 | /clear 清除记忆"); continue
+        if user_input == "/clear":
+            base_ctx.memory.pop("messages", None)
+            print("记忆已清除")
+            continue
+        await agent.run(user_input, base_ctx)
 
 
 if __name__ == "__main__":

@@ -70,10 +70,15 @@ class Agent:
 
     async def run(self, user_input: str, ctx: SessionContext) -> None:
         system_prompt = self.prompt_builder.build(ctx, self._merge_tool_defs(), self.services)
-        messages: list[dict] = [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_input},
-        ]
+
+        if ctx.memory.get("messages"):
+            messages = list(ctx.memory["messages"])
+            messages.append({"role": "user", "content": user_input})
+        else:
+            messages: list[dict] = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_input},
+            ]
         steps = 0
         max_steps = ctx.config.get("max_steps", 10)
 
@@ -196,6 +201,8 @@ class Agent:
 
         for svc in self.services:
             svc.on_session_end(ctx)
+
+        ctx.memory["messages"] = [m for m in messages if m["role"] != "system"]
 
     def _merge_tool_defs(self) -> list[dict]:
         result = []
