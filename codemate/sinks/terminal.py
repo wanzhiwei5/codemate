@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+
 from ..core.protocols import OutputSink
 from ..core.types import ToolResult, Usage
 

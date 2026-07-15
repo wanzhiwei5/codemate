@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
-from typing import Optional
 
-from .types import (
-    ModelResponse, StreamChunk, ToolCall, ToolResult,
-    ToolContext, SessionContext,
-)
-from .protocols import ModelProvider, ToolProvider, OutputSink, Service
 from .prompt_builder import PromptBuilder
+from .protocols import ModelProvider, OutputSink, Service, ToolProvider
+from .types import (
+    ModelResponse,
+    SessionContext,
+    StreamChunk,
+    ToolCall,
+    ToolContext,
+    ToolResult,
+)
 
 
 class StreamCollator:
@@ -22,8 +24,8 @@ class StreamCollator:
         self.content_parts: list[str] = []
         self.reasoning_parts: list[str] = []
         self.tool_bufs: dict[int, dict] = {}
-        self.finish_reason: Optional[str] = None
-        self.usage: Optional[dict] = None
+        self.finish_reason: str | None = None
+        self.usage: dict | None = None
 
     def feed(self, chunk: StreamChunk) -> None:
         if chunk["delta_reasoning"]:
@@ -43,7 +45,7 @@ class StreamCollator:
         if chunk.get("finish_reason"):
             self.finish_reason = chunk["finish_reason"]
 
-    def result(self) -> tuple[str, dict[int, dict], Optional[str], Optional[dict]]:
+    def result(self) -> tuple[str, dict[int, dict], str | None, dict | None]:
         content = "".join(self.content_parts)
         return (content, dict(self.tool_bufs), self.finish_reason, self.usage)
 
@@ -221,7 +223,7 @@ class Agent:
                     for svc in self.services:
                         svc.on_tool_error(tool_id, name, Exception(result["output"]))
                 return (tc, result)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 error_result = ToolResult(ok=False, output=f"工具 {name} 执行超时")
                 self.sink.on_tool_error(tool_id, name, TimeoutError("执行超时"))
                 for svc in self.services:

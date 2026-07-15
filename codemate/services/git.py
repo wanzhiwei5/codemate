@@ -1,8 +1,11 @@
 """Git 集成服务 —— session 结束自动提交"""
 from __future__ import annotations
+
 import subprocess
+
 from ..core.protocols import Service
 from ..core.types import SessionContext, ToolResult
+
 
 class GitService(Service):
     def __init__(self, auto_commit: bool = True, auto_push: bool = False) -> None:
@@ -30,7 +33,10 @@ class GitService(Service):
             return
         try:
             subprocess.run(["git", "add", "-A"], cwd=self._workspace, capture_output=True, timeout=30)
-            subprocess.run(["git", "commit", "-m", "codemate: auto-commit"], cwd=self._workspace, capture_output=True, timeout=30)
+            subprocess.run(
+                ["git", "commit", "-m", "codemate: auto-commit"],
+                cwd=self._workspace, capture_output=True, timeout=30,
+            )
             if self.auto_push: subprocess.run(["git", "push"], cwd=self._workspace, capture_output=True, timeout=30)
         except Exception:
             pass

@@ -15,11 +15,12 @@ codemate = "codemate.cli:main"
 
 [tool.ruff]
 target-version = "py312"
-line-length = 100
+line-length = 120
 extend-exclude = [".venv"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP"]
+ignore = ["E701", "E702"]
 
 [tool.mypy]
 python_version = "3.12"

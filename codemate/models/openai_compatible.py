@@ -5,16 +5,18 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
-from typing import Optional
 
 import httpx
 
+from ..core.exceptions import ModelError
 from ..core.protocols import ModelProvider
 from ..core.types import (
-    ModelResponse, StreamChunk, DeltaToolCall,
-    ToolCall, Usage,
+    DeltaToolCall,
+    ModelResponse,
+    StreamChunk,
+    ToolCall,
+    Usage,
 )
-from ..core.exceptions import ModelError
 
 
 class OpenAiCompatibleProvider(ModelProvider):
@@ -131,7 +133,7 @@ class OpenAiCompatibleProvider(ModelProvider):
                     continue
                 raise ModelError(f"流式请求失败: {e}", retryable=True)
 
-    def _extract_usage(self, usage: Optional[dict]) -> Optional[Usage]:
+    def _extract_usage(self, usage: dict | None) -> Usage | None:
         if not usage:
             return None
         return {

@@ -1,6 +1,7 @@
 """read_file — 读取文件内容"""
 from pathlib import Path
-from ..core.types import ToolResult, ToolContext
+
+from ..core.types import ToolContext, ToolResult
 
 MAX_OUTPUT_CHARS = 50000
 
@@ -30,7 +31,7 @@ async def read_file(args: dict, ctx: ToolContext) -> ToolResult:
             lines = lines[:limit]
         content = "".join(lines)
         if len(content) > MAX_OUTPUT_CHARS:
-            content = content[:MAX_OUTPUT_CHARS] + f"\n... (输出已截断)"
+            content = content[:MAX_OUTPUT_CHARS] + "\n... (输出已截断)"
         return ToolResult(ok=True, output=content)
     except Exception as e:
         return ToolResult(ok=False, output=f"读取文件失败: {e}")

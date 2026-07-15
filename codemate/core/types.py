@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional, TypedDict
+from typing import TypedDict
 
 
 class ToolCall(TypedDict):
@@ -20,16 +20,16 @@ class Usage(TypedDict):
 
 
 class ModelResponse(TypedDict):
-    content: Optional[str]
+    content: str | None
     tool_calls: list[ToolCall]
-    finish_reason: Optional[str]
-    usage: Optional[Usage]
+    finish_reason: str | None
+    usage: Usage | None
 
 
 class DeltaToolCall(TypedDict):
-    id: Optional[str]
+    id: str | None
     index: int
-    name: Optional[str]
+    name: str | None
     arguments: str
 
 
@@ -37,7 +37,7 @@ class StreamChunk(TypedDict):
     delta_content: str
     delta_reasoning: str
     delta_tool_calls: list[DeltaToolCall]
-    finish_reason: Optional[str]
+    finish_reason: str | None
 
 
 class ToolResult(TypedDict):
@@ -55,7 +55,7 @@ class ToolDef(TypedDict):
 class ToolContext(TypedDict):
     workspace: str
     session_id: str
-    security: Optional[object]
+    security: object | None
 
 
 @dataclass

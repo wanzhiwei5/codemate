@@ -1,8 +1,11 @@
 """遥测服务 —— Token 用量统计"""
 from __future__ import annotations
-import logging, time
+
+import logging
+import time
+
 from ..core.protocols import Service
-from ..core.types import SessionContext, ModelResponse
+from ..core.types import ModelResponse, SessionContext
 
 logger = logging.getLogger("codemate.telemetry")
 

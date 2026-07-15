@@ -4,11 +4,15 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator
-from typing import Optional
 
 from .types import (
-    ModelResponse, StreamChunk, ToolContext, ToolDef,
-    ToolResult, Usage, SessionContext,
+    ModelResponse,
+    SessionContext,
+    StreamChunk,
+    ToolContext,
+    ToolDef,
+    ToolResult,
+    Usage,
 )
 
 
@@ -84,13 +88,13 @@ class Service(ABC):
 
     def on_pre_llm(
         self, messages: list[dict], tools: list[dict],
-    ) -> Optional[list[dict]]:
+    ) -> list[dict] | None:
         """可修改 prompt 或返回消息以短路 LLM 调用"""
         return None
 
     def on_post_llm(
         self, response: ModelResponse,
-    ) -> Optional[ModelResponse]:
+    ) -> ModelResponse | None:
         """可替换响应用于校验/重试"""
         return None
 

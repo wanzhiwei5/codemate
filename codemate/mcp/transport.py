@@ -1,6 +1,8 @@
-import asyncio, json, os
+import asyncio
+import json
+import os
 from abc import ABC, abstractmethod
-from typing import Optional
+
 
 class McpTransport(ABC):
     @abstractmethod
@@ -11,7 +13,7 @@ class McpTransport(ABC):
     async def close(self) -> None: ...
 
 class StdioTransport(McpTransport):
-    def __init__(self, command: list[str], env: Optional[dict] = None):
+    def __init__(self, command: list[str], env: dict | None = None):
         self.command = command; self.env = env
         self._process = None; self._request_id = 0
 
@@ -34,7 +36,7 @@ class StdioTransport(McpTransport):
         if self._process: self._process.terminate(); await self._process.wait()
 
 class SseTransport(McpTransport):
-    def __init__(self, url: str, headers: Optional[dict] = None):
+    def __init__(self, url: str, headers: dict | None = None):
         self.url = url; self.headers = headers or {}
     async def start(self) -> None: pass
     async def send(self, message: dict) -> dict: raise NotImplementedError("SSE not yet implemented")

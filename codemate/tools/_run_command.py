@@ -1,7 +1,8 @@
 """run_command — 执行 shell 命令"""
 import os
 import subprocess
-from ..core.types import ToolResult, ToolContext
+
+from ..core.types import ToolContext, ToolResult
 
 SENSITIVE_ENV_KEYS = frozenset({
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
