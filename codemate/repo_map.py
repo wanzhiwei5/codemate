@@ -14,6 +14,7 @@ CodeMate Repo Map — 项目结构感知
 """
 
 import os
+from pathlib import Path
 
 from .constants import IGNORE_FILES, filter_dirs
 
@@ -91,3 +92,7 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
         result = result[:MAX_CHARS] + "\n... (repo map 已截断)"
 
     return result
+
+
+def generate_repo_map(workspace: Path | str) -> str | None:
+    return build_repo_map(str(workspace))
