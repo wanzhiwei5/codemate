@@ -164,9 +164,9 @@ async def test_service_callback_chain():
     class TrackingService(Service):
         def __init__(self):
             self.events = []
-        def on_session_start(self, ctx):
+        async def on_session_start(self, ctx):
             self.events.append("start")
-        def on_session_end(self, ctx):
+        async def on_session_end(self, ctx):
             self.events.append("end")
 
     svc = TrackingService()

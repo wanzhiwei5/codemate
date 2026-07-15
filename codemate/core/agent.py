@@ -83,7 +83,7 @@ class Agent:
         max_steps = ctx.config.get("max_steps", 10)
 
         for svc in self.services:
-            svc.on_session_start(ctx)
+            await svc.on_session_start(ctx)
 
         while steps < max_steps:
             steps += 1
@@ -91,7 +91,7 @@ class Agent:
 
             cached = False
             for svc in self.services:
-                result = svc.on_pre_llm(messages, tool_defs)
+                result = await svc.on_pre_llm(messages, tool_defs)
                 if result is not None:
                     messages.append({"role": "assistant", "content": result})
                     cached = True
@@ -114,7 +114,7 @@ class Agent:
                     content=content, tool_calls=[], finish_reason=finish, usage=usage,
                 )
                 for svc in self.services:
-                    modified = svc.on_post_llm(response)
+                    modified = await svc.on_post_llm(response)
                     if modified:
                         response = modified
                 messages.append({"role": "assistant", "content": content})
@@ -134,7 +134,7 @@ class Agent:
                 content=content, tool_calls=tool_calls, finish_reason=finish, usage=usage,
             )
             for svc in self.services:
-                modified = svc.on_post_llm(response)
+                modified = await svc.on_post_llm(response)
                 if modified:
                     response = modified
                     tool_calls = modified.get("tool_calls", tool_calls)
@@ -192,17 +192,17 @@ class Agent:
                 "content": "已达到最大步数限制，请基于已有信息给出最终答案。",
             })
             for svc in self.services:
-                svc.on_pre_llm(messages, [])
+                await svc.on_pre_llm(messages, [])
             final_response = await self.model.chat(messages, [])
             for svc in self.services:
-                svc.on_post_llm(final_response)
+                await svc.on_post_llm(final_response)
             self.sink.on_text(final_response["content"] or "")
             self.sink.on_finish(final_response.get("usage", {}))
 
-        for svc in self.services:
-            svc.on_session_end(ctx)
+        ctx.memory["messages"] = list(messages)
 
-        ctx.memory["messages"] = [m for m in messages if m["role"] != "system"]
+        for svc in self.services:
+            await svc.on_session_end(ctx)
 
     def _merge_tool_defs(self) -> list[dict]:
         result = []
@@ -230,7 +230,7 @@ class Agent:
             )
             self.sink.on_tool_start(tool_id, name, args)
             for svc in self.services:
-                svc.on_pre_tool(tool_id, name, args)
+                await svc.on_pre_tool(tool_id, name, args)
 
             try:
                 result = await asyncio.wait_for(
@@ -240,23 +240,23 @@ class Agent:
                 if result["ok"]:
                     self.sink.on_tool_result(tool_id, name, result)
                     for svc in self.services:
-                        svc.on_post_tool(tool_id, name, result)
+                        await svc.on_post_tool(tool_id, name, result)
                 else:
                     self.sink.on_tool_error(tool_id, name, Exception(result["output"]))
                     for svc in self.services:
-                        svc.on_tool_error(tool_id, name, Exception(result["output"]))
+                        await svc.on_tool_error(tool_id, name, Exception(result["output"]))
                 return (tc, result)
             except TimeoutError:
                 error_result = ToolResult(ok=False, output=f"工具 {name} 执行超时")
                 self.sink.on_tool_error(tool_id, name, TimeoutError("执行超时"))
                 for svc in self.services:
-                    svc.on_tool_error(tool_id, name, TimeoutError("执行超时"))
+                    await svc.on_tool_error(tool_id, name, TimeoutError("执行超时"))
                 return (tc, error_result)
             except Exception as e:
                 error_result = ToolResult(ok=False, output=str(e))
                 self.sink.on_tool_error(tool_id, name, e)
                 for svc in self.services:
-                    svc.on_tool_error(tool_id, name, e)
+                    await svc.on_tool_error(tool_id, name, e)
                 return (tc, error_result)
 
         raw_results = await asyncio.gather(*[execute_one(tc) for tc in tool_calls])

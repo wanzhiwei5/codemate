@@ -17,14 +17,14 @@ class TelemetryService(Service):
     def describe(self) -> str:
         return ""
 
-    def on_session_start(self, ctx: SessionContext) -> None:
+    async def on_session_start(self, ctx: SessionContext) -> None:
         self._session = {
             "session_id": ctx.session_id, "start_time": time.time(),
             "total_prompt_tokens": 0, "total_completion_tokens": 0,
             "tool_calls": 0, "steps": 0,
         }
 
-    def on_post_llm(self, response: ModelResponse) -> None:
+    async def on_post_llm(self, response: ModelResponse) -> None:
         usage = response.get("usage")
         if usage:
             self._session["total_prompt_tokens"] += usage.get("prompt_tokens", 0)
@@ -32,10 +32,10 @@ class TelemetryService(Service):
         self._session["steps"] += 1
         return None
 
-    def on_pre_tool(self, tool_id: str, name: str, args: dict) -> None:
+    async def on_pre_tool(self, tool_id: str, name: str, args: dict) -> None:
         self._session["tool_calls"] += 1
 
-    def on_session_end(self, ctx: SessionContext) -> None:
+    async def on_session_end(self, ctx: SessionContext) -> None:
         elapsed = time.time() - self._session["start_time"]
         logger.info(
             f"[telemetry] session={self._session['session_id']} steps={self._session['steps']} "

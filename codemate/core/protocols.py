@@ -80,31 +80,31 @@ class OutputSink(ABC):
 class Service(ABC):
     """生命周期钩子 —— 在 Agent Loop 的关键节点注入行为"""
 
-    def on_session_start(self, ctx: SessionContext) -> None:
+    async def on_session_start(self, ctx: SessionContext) -> None:
         ...
 
-    def on_session_end(self, ctx: SessionContext) -> None:
+    async def on_session_end(self, ctx: SessionContext) -> None:
         ...
 
-    def on_pre_llm(
+    async def on_pre_llm(
         self, messages: list[dict], tools: list[dict],
     ) -> list[dict] | None:
         """可修改 prompt 或返回消息以短路 LLM 调用"""
         return None
 
-    def on_post_llm(
+    async def on_post_llm(
         self, response: ModelResponse,
     ) -> ModelResponse | None:
         """可替换响应用于校验/重试"""
         return None
 
-    def on_pre_tool(self, tool_id: str, name: str, args: dict) -> None:
+    async def on_pre_tool(self, tool_id: str, name: str, args: dict) -> None:
         ...
 
-    def on_post_tool(self, tool_id: str, name: str, result: ToolResult) -> None:
+    async def on_post_tool(self, tool_id: str, name: str, result: ToolResult) -> None:
         ...
 
-    def on_tool_error(self, tool_id: str, name: str, error: Exception) -> None:
+    async def on_tool_error(self, tool_id: str, name: str, error: Exception) -> None:
         ...
 
     def describe(self) -> str:

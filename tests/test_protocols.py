@@ -56,15 +56,15 @@ class TestService:
         svc = MyService()
         assert svc.describe() == ""
 
-    def test_default_on_pre_llm_returns_none(self):
+    async def test_default_on_pre_llm_returns_none(self):
         class MyService(Service):
             pass
         svc = MyService()
-        assert svc.on_pre_llm([], []) is None
+        assert await svc.on_pre_llm([], []) is None
 
-    def test_default_on_post_llm_returns_none(self):
+    async def test_default_on_post_llm_returns_none(self):
         class MyService(Service):
             pass
         svc = MyService()
         resp = ModelResponse(content="ok", tool_calls=[], finish_reason="stop", usage=None)
-        assert svc.on_post_llm(resp) is None
+        assert await svc.on_post_llm(resp) is None

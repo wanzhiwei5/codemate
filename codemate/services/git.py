@@ -20,15 +20,15 @@ class GitService(Service):
         if self.auto_push: parts.append("commit 后自动 git push")
         return "；".join(parts) if parts else ""
 
-    def on_session_start(self, ctx: SessionContext) -> None:
+    async def on_session_start(self, ctx: SessionContext) -> None:
         self._workspace = str(ctx.workspace)
         self._changes_detected = False
 
-    def on_post_tool(self, tool_id: str, name: str, result: ToolResult) -> None:
+    async def on_post_tool(self, tool_id: str, name: str, result: ToolResult) -> None:
         if name in ("edit_file",) and result["ok"]:
             self._changes_detected = True
 
-    def on_session_end(self, ctx: SessionContext) -> None:
+    async def on_session_end(self, ctx: SessionContext) -> None:
         if not self.auto_commit or not self._changes_detected or not self._workspace:
             return
         try:
