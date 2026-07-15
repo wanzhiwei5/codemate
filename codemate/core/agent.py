@@ -59,11 +59,13 @@ class Agent:
         tools: list[ToolProvider],
         sink: OutputSink,
         services: list[Service],
+        security_context: object = None,
     ) -> None:
         self.model = model
         self.tools = tools
         self.sink = sink
         self.services = services
+        self.security_context = security_context
         self.prompt_builder = PromptBuilder()
 
     async def run(self, user_input: str, ctx: SessionContext) -> None:
@@ -203,7 +205,7 @@ class Agent:
             tool_ctx = ToolContext(
                 workspace=str(ctx.workspace),
                 session_id=ctx.session_id,
-                security=None,
+                security=self.security_context,
             )
             self.sink.on_tool_start(tool_id, name, args)
             for svc in self.services:

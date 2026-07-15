@@ -10,6 +10,7 @@ import uuid
 from pathlib import Path
 
 from .core.agent import Agent
+from .core.security import SecurityContext
 from .core.types import SessionContext
 from .models.openai_compatible import OpenAiCompatibleProvider
 from .services.telemetry import TelemetryService
@@ -52,7 +53,8 @@ def main() -> None:
     tools = [BuiltinToolProvider()]
     sink = TerminalOutput()
     services = [TelemetryService()]
-    agent = Agent(model, tools, sink, services)
+    security = SecurityContext(workspace)
+    agent = Agent(model, tools, sink, services, security_context=security)
 
     prompt = " ".join(args.prompt) if args.prompt else None
     if prompt:
