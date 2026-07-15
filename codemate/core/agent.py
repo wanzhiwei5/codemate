@@ -146,7 +146,7 @@ class Agent:
             results = await self._execute_tools(tool_calls, ctx)
 
             for i, (tc, result) in enumerate(results):
-                if result["needs_confirm"]:
+                if result.get("needs_confirm", False):
                     approved = await self.sink.ask_confirmation(
                         f"执行 {tc['name']}？\n{result['output']}\n[y/n]: "
                     )

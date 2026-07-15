@@ -14,6 +14,9 @@ async def edit_file(args: dict, ctx: ToolContext) -> ToolResult:
     except Exception as e:
         return ToolResult(ok=False, output=str(e))
 
+    if security and security.is_sensitive(resolved):
+        return ToolResult(ok=False, output=f"敏感文件，拒绝编辑: {resolved.name}")
+
     try:
         if not resolved.is_file():
             return ToolResult(ok=False, output=f"文件不存在: {resolved}")
