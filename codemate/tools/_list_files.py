@@ -1,8 +1,9 @@
 """list_files — 列出目录内容"""
 import os
 from pathlib import Path
-from ..constants import filter_dirs
-from ..core.types import ToolResult, ToolContext
+
+from ..constants import IGNORE_DIRS
+from ..core.types import ToolContext, ToolResult
 
 
 async def list_files(args: dict, ctx: ToolContext) -> ToolResult:
@@ -23,7 +24,7 @@ async def list_files(args: dict, ctx: ToolContext) -> ToolResult:
         lines = []
 
         for root, dirs, files in os.walk(resolved_str):
-            dirs[:] = filter_dirs(dirs)
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")]
 
             rel = os.path.relpath(root, resolved_str)
             depth = 0 if rel == "." else rel.count(os.sep) + 1

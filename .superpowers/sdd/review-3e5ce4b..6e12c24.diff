@@ -1,0 +1,91 @@
+﻿# Review package: 3e5ce4b..HEAD
+
+## Commits
+6e12c24 feat(core): add exception hierarchy (CodeMateError, ModelError, ToolError)
+
+## Files changed
+ codemate/core/exceptions.py | 30 ++++++++++++++++++++++++++++++
+ tests/test_exceptions.py    | 38 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 68 insertions(+)
+
+## Diff
+diff --git a/codemate/core/exceptions.py b/codemate/core/exceptions.py
+new file mode 100644
+index 0000000..e71dde3
+--- /dev/null
++++ b/codemate/core/exceptions.py
+@@ -0,0 +1,30 @@
++"""CodeMate 寮傚父浣撶郴"""
++
++from __future__ import annotations
++
++
++class CodeMateError(Exception):
++    """鎵€鏈?CodeMate 寮傚父鐨勫熀绫?""
++    pass
++
++
++class ModelError(CodeMateError):
++    """LLM 妯″瀷璋冪敤澶辫触"""
++    def __init__(self, message: str, retryable: bool = True) -> None:
++        super().__init__(message)
++        self.retryable = retryable
++
++
++class ToolError(CodeMateError):
++    """宸ュ叿鎵ц寮傚父"""
++    pass
++
++
++class PathTraversalError(CodeMateError):
++    """璺緞绌胯秺 / 瓒婄晫璁块棶"""
++    pass
++
++
++class ConfigError(CodeMateError):
++    """閰嶇疆閿欒"""
++    pass
+diff --git a/tests/test_exceptions.py b/tests/test_exceptions.py
+new file mode 100644
+index 0000000..3d450e8
+--- /dev/null
++++ b/tests/test_exceptions.py
+@@ -0,0 +1,38 @@
++"""娴嬭瘯寮傚父浣撶郴鐨勬瀯閫犲拰灞炴€?""
++
++import pytest
++from codemate.core.exceptions import (
++    CodeMateError, ModelError, ToolError, PathTraversalError, ConfigError,
++)
++
++
++def test_code_mate_error_is_standard_exception():
++    assert issubclass(CodeMateError, Exception)
++
++
++def test_model_error_default_retryable():
++    e = ModelError("API timeout")
++    assert e.retryable is True
++    assert str(e) == "API timeout"
++
++
++def test_model_error_non_retryable():
++    e = ModelError("Invalid API key", retryable=False)
++    assert e.retryable is False
++
++
++def test_all_exceptions_inherit_from_base():
++    assert issubclass(ModelError, CodeMateError)
++    assert issubclass(ToolError, CodeMateError)
++    assert issubclass(PathTraversalError, CodeMateError)
++    assert issubclass(ConfigError, CodeMateError)
++
++
++def test_exceptions_can_be_caught():
++    with pytest.raises(PathTraversalError):
++        raise PathTraversalError("../secret is forbidden")
++
++
++def test_config_error_with_message():
++    e = ConfigError("Missing DEEPSEEK_API_KEY")
++    assert "DEEPSEEK_API_KEY" in str(e)

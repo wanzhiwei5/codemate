@@ -4,9 +4,9 @@ CodeMate Repo Map — 项目结构感知
 设计思路（来自 Aider 的 repomap.py）：
   核心问题：AI 不知道怎么项目里有什么文件。
   解决方案：自动扫描项目结构，生成紧凑摘要注入 Prompt。
-  
+
   这样 AI 第一次就能看到"项目里有什么"，不用试错才知道。
-  
+
   与 Aider 的差异：
   - Aider 用 tree-sitter 提取函数/类符号做 PageRank（~500行）
   - 我保持轻量，只输出目录树 + 文件名（~60行）
@@ -16,7 +16,7 @@ CodeMate Repo Map — 项目结构感知
 import os
 from pathlib import Path
 
-from .constants import IGNORE_FILES, filter_dirs
+from .constants import IGNORE_DIRS, IGNORE_FILES
 
 MAX_DEPTH = 3
 MAX_CHARS = 1000  # Repo Map 硬截断上限，防止撑爆上下文
@@ -25,7 +25,7 @@ MAX_CHARS = 1000  # Repo Map 硬截断上限，防止撑爆上下文
 def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
     """
     扫描项目目录，生成紧凑的结构概览。
-    
+
     如果项目文件太多，只显示前 N 个条目并标注截断。
     """
     cwd = os.path.abspath(cwd)
@@ -35,7 +35,7 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
 
     for root, dirs, files in os.walk(cwd):
         # 跳过忽略目录
-        dirs[:] = filter_dirs(dirs)
+        dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")]
 
         rel = os.path.relpath(root, cwd)
         if rel == ".":

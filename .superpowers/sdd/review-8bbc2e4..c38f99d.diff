@@ -1,0 +1,204 @@
+﻿# Review: 8bbc2e4..HEAD
+c38f99d feat(core): add PromptBuilder with multi-source system prompt assembly
+
+ codemate/core/prompt_builder.py | 74 +++++++++++++++++++++++++++++++++++++++++
+ codemate/repo_map.py            |  5 +++
+ tests/test_prompt_builder.py    | 74 +++++++++++++++++++++++++++++++++++++++++
+ 3 files changed, 153 insertions(+)
+
+diff --git a/codemate/core/prompt_builder.py b/codemate/core/prompt_builder.py
+new file mode 100644
+index 0000000..2598e6c
+--- /dev/null
++++ b/codemate/core/prompt_builder.py
+@@ -0,0 +1,74 @@
++"""System prompt 鏋勫缓鍣?鈥斺€?浠庡涓潵婧愮粍瑁?system prompt"""
++
++from __future__ import annotations
++
++import platform
++from pathlib import Path
++from typing import TYPE_CHECKING
++
++from ..repo_map import generate_repo_map
++
++if TYPE_CHECKING:
++    from .protocols import Service
++    from .types import SessionContext, ToolDef
++
++
++class PromptBuilder:
++
++    def build(
++        self,
++        ctx: SessionContext,
++        tool_defs: list[ToolDef],
++        services: list[Service],
++    ) -> str:
++        parts: list[str] = []
++        parts.append(self._identity_rules())
++        parts.append(self._workspace_info(ctx.workspace))
++        repo_map = generate_repo_map(ctx.workspace)
++        if repo_map:
++            parts.append(f"## 椤圭洰缁撴瀯姒傝\n\n{repo_map}")
++        parts.append(self._tool_list(tool_defs))
++        hints = self._service_hints(services)
++        if hints:
++            parts.append(hints)
++        parts.append(self._response_protocol())
++        return "\n\n".join(parts)
++
++    def _identity_rules(self) -> str:
++        return (
++            "浣犳槸涓€涓粓绔?AI 缂栫爜鍔╂墜銆俓n"
++            "瑙勫垯锛歕n"
++            "- 绠€娲佸洖澶嶏紝涓嶈緭鍑哄啑闀胯В閲奬n"
++            "- 涓嶇寽娴嬫垨鐢熼€?URL\n"
++            "- 閬靛惊椤圭洰鐜版湁浠ｇ爜椋庢牸\n"
++            "- 姘歌繙涓嶈鍦ㄤ唬鐮佷腑娣诲姞娉ㄩ噴锛堥櫎闈炶瑕佹眰锛塡n"
++            "- 涓嶆毚闇插瘑閽ャ€乼oken 绛夋晱鎰熶俊鎭痋n"
++            "- 淇敼鏂囦欢鍓嶅厛璇诲彇鏂囦欢鍐呭\n"
++            "- 浣跨敤 SEARCH/REPLACE 妯″紡缂栬緫鏂囦欢"
++        )
++
++    def _workspace_info(self, workspace: Path) -> str:
++        return (
++            f"褰撳墠宸ヤ綔鐩綍: {workspace}\n"
++            f"鎿嶄綔绯荤粺: {platform.system()} {platform.release()}"
++        )
++
++    def _tool_list(self, tool_defs: list[ToolDef]) -> str:
++        lines = ["## 鍙敤宸ュ叿\n"]
++        for td in tool_defs:
++            lines.append(f"- **{td['name']}**: {td['description']}")
++        return "\n".join(lines)
++
++    def _service_hints(self, services: list[Service]) -> str:
++        hints = [svc.describe() for svc in services if svc.describe()]
++        if not hints:
++            return ""
++        return "## 鍚敤鐨勬湇鍔n\n" + "\n".join(f"- {h}" for h in hints)
++
++    def _response_protocol(self) -> str:
++        return (
++            "鍥炲鏍煎紡锛歕n"
++            "- 涓嶈鐢?markdown 浠ｇ爜鍧楀寘瑁逛唬鐮佽緭鍑篭n"
++            "- 宸ュ叿璋冪敤鏃朵娇鐢?JSON 鏍煎紡鍙傛暟\n"
++            "- 閬囧埌涓嶇‘瀹氱殑鎯呭喌涓诲姩鎻愰棶"
++        )
+diff --git a/codemate/repo_map.py b/codemate/repo_map.py
+index b525982..e98d98e 100644
+--- a/codemate/repo_map.py
++++ b/codemate/repo_map.py
+@@ -7,20 +7,21 @@ CodeMate Repo Map 鈥?椤圭洰缁撴瀯鎰熺煡
+   
+   杩欐牱 AI 绗竴娆″氨鑳界湅鍒?椤圭洰閲屾湁浠€涔?锛屼笉鐢ㄨ瘯閿欐墠鐭ラ亾銆?   
+   涓?Aider 鐨勫樊寮傦細
+   - Aider 鐢?tree-sitter 鎻愬彇鍑芥暟/绫荤鍙峰仛 PageRank锛垀500琛岋級
+   - 鎴戜繚鎸佽交閲忥紝鍙緭鍑虹洰褰曟爲 + 鏂囦欢鍚嶏紙~60琛岋級
+   - 鏈潵鍙互鐢?tree-sitter 鍗囩骇锛屼絾褰撳墠鐩爣鏄湪灏忎唬鐮侀噺鍐呰В鍐抽棶棰? """
+ 
+ import os
++from pathlib import Path
+ 
+ from .constants import IGNORE_FILES, filter_dirs
+ 
+ MAX_DEPTH = 3
+ MAX_CHARS = 1000  # Repo Map 纭埅鏂笂闄愶紝闃叉鎾戠垎涓婁笅鏂? 
+ 
+ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
+     """
+     鎵弿椤圭洰鐩綍锛岀敓鎴愮揣鍑戠殑缁撴瀯姒傝銆?@@ -84,10 +85,14 @@ def build_repo_map(cwd: str = ".", max_depth: int = MAX_DEPTH) -> str | None:
+     if not lines:
+         return None
+ 
+     result = "\n".join(lines)
+ 
+     # 纭埅鏂?     if len(result) > MAX_CHARS:
+         result = result[:MAX_CHARS] + "\n... (repo map 宸叉埅鏂?"
+ 
+     return result
++
++
++def generate_repo_map(workspace: Path | str) -> str | None:
++    return build_repo_map(str(workspace))
+diff --git a/tests/test_prompt_builder.py b/tests/test_prompt_builder.py
+new file mode 100644
+index 0000000..f520079
+--- /dev/null
++++ b/tests/test_prompt_builder.py
+@@ -0,0 +1,74 @@
++"""娴嬭瘯 PromptBuilder 鐨勬纭粍瑁?""
++
++from pathlib import Path
++
++from codemate.core.prompt_builder import PromptBuilder
++from codemate.core.types import SessionContext
++
++
++class FakeGitService:
++    def describe(self) -> str:
++        return "auto-commit after session"
++    def on_session_start(self, ctx): pass
++    def on_session_end(self, ctx): pass
++    def on_pre_llm(self, m, t): return None
++    def on_post_llm(self, r): return None
++    def on_pre_tool(self, i, n, a): pass
++    def on_post_tool(self, i, n, r): pass
++    def on_tool_error(self, i, n, e): pass
++
++
++class SilentService:
++    def describe(self) -> str:
++        return ""
++    def on_session_start(self, ctx): pass
++    def on_session_end(self, ctx): pass
++    def on_pre_llm(self, m, t): return None
++    def on_post_llm(self, r): return None
++    def on_pre_tool(self, i, n, a): pass
++    def on_post_tool(self, i, n, r): pass
++    def on_tool_error(self, i, n, e): pass
++
++
++def test_build_includes_workspace():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp/project"))
++    result = builder.build(ctx, [], [])
++    assert str(ctx.workspace) in result
++
++
++def test_build_includes_tool_definitions():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
++    tools = [{"name": "read_file", "description": "Read a file", "parameters": {}}]
++    result = builder.build(ctx, tools, [])
++    assert "read_file" in result
++    assert "Read a file" in result
++
++
++def test_build_includes_service_hints():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
++    result = builder.build(ctx, [], [FakeGitService()])
++    assert "auto-commit" in result
++
++
++def test_silent_service_not_included():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
++    result = builder.build(ctx, [], [SilentService()])
++    assert "鍚敤鐨勬湇鍔? not in result
++
++
++def test_build_includes_identity_rules():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
++    result = builder.build(ctx, [], [])
++    assert "AI 缂栫爜鍔╂墜" in result
++
++
++def test_build_includes_response_protocol():
++    builder = PromptBuilder()
++    ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
++    result = builder.build(ctx, [], [])
++    assert "markdown 浠ｇ爜鍧? in result

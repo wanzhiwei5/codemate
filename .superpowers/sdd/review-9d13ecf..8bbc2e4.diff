@@ -1,0 +1,208 @@
+﻿# Review: 9d13ecf..HEAD
+
+8bbc2e4 feat(core): add SecurityContext (path sandbox, command check, output sanitize)
+
+ codemate/core/security.py |  83 ++++++++++++++++++++++++++++++++++++
+ tests/test_security.py    | 105 ++++++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 188 insertions(+)
+
+diff --git a/codemate/core/security.py b/codemate/core/security.py
+new file mode 100644
+index 0000000..92aa45f
+--- /dev/null
++++ b/codemate/core/security.py
+@@ -0,0 +1,83 @@
++"""CodeMate 瀹夊叏妯″潡 鈥斺€?璺緞娌欑銆佸懡浠ゆ鏌ャ€佽緭鍑鸿劚鏁?""
++
++from __future__ import annotations
++
++import re
++from pathlib import Path
++
++from .exceptions import PathTraversalError
++
++
++class CommandVerdict:
++    """鍛戒护瀹夊叏妫€鏌ョ粨鏋?""
++
++    def __init__(self, allowed: bool, needs_confirm: bool, reason: str = "") -> None:
++        self.allowed = allowed
++        self.needs_confirm = needs_confirm
++        self.reason = reason
++
++
++class SecurityContext:
++    """姣忎釜 Session 瀹炰緥鍖栦竴涓紝缁戝畾 workspace"""
++
++    SENSITIVE_PATTERNS = [
++        re.compile(p)
++        for p in [
++            r"\.env$", r"\.env\..*", r"^credentials",
++            r"secrets?", r"id_rsa", r"id_ed25519",
++            r"\.pem$", r"\.key$",
++        ]
++    ]
++
++    BLOCKED_COMMANDS = [
++        "rm -rf /", "sudo rm", "mkfs", "chmod 777",
++        "> /dev/sda", "dd if=",
++    ]
++
++    DANGEROUS_COMMANDS = [
++        "rm ", "git push --force", "pip install",
++        "npm install -g", "docker rm", "shutdown", "reboot",
++    ]
++
++    MAX_CMD_LENGTH = 10_000
++
++    _SECRET_RE = re.compile(
++        r'\b(api_?key|apikey|secret|token|password|passwd)\s*[:=]\s*\S+',
++        re.IGNORECASE,
++    )
++
++    def __init__(self, workspace: Path) -> None:
++        self.workspace = workspace.resolve()
++
++    def safe_resolve_path(self, path: str) -> Path:
++        candidate = (self.workspace / path).resolve()
++        try:
++            candidate.relative_to(self.workspace)
++        except ValueError:
++            raise PathTraversalError(f"璺緞瓒婄晫: {path}")
++        if candidate.is_symlink():
++            real = candidate.resolve()
++            try:
++                real.relative_to(self.workspace)
++            except ValueError:
++                raise PathTraversalError(f"绗﹀彿閾炬帴瓒婄晫: {path} -> {real}")
++            return real
++        return candidate
++
++    def is_sensitive(self, path: Path) -> bool:
++        name = path.name
++        return any(p.search(name) for p in self.SENSITIVE_PATTERNS)
++
++    def check_command(self, cmd: str) -> CommandVerdict:
++        if len(cmd) > self.MAX_CMD_LENGTH:
++            return CommandVerdict(False, False, "鍛戒护瓒呴暱锛屾嫆缁濇墽琛?)
++        for pattern in self.BLOCKED_COMMANDS:
++            if pattern in cmd:
++                return CommandVerdict(False, False, f"鍗遍櫓鍛戒护琚嫤鎴? {pattern}")
++        for pattern in self.DANGEROUS_COMMANDS:
++            if pattern in cmd:
++                return CommandVerdict(True, True, f"涓闄╁懡浠ら渶纭: {pattern}")
++        return CommandVerdict(True, False, "")
++
++    def sanitize_output(self, text: str) -> str:
++        return self._SECRET_RE.sub(r'\1=***REDACTED***', text)
+diff --git a/tests/test_security.py b/tests/test_security.py
+new file mode 100644
+index 0000000..6b388e7
+--- /dev/null
++++ b/tests/test_security.py
+@@ -0,0 +1,105 @@
++"""娴嬭瘯 SecurityContext 鐨勮矾寰勬矙绠便€佸懡浠ゆ鏌ュ拰杈撳嚭鑴辨晱"""
++
++import tempfile
++from pathlib import Path
++
++import pytest
++from codemate.core.security import SecurityContext, CommandVerdict
++from codemate.core.exceptions import PathTraversalError
++
++
++@pytest.fixture
++def tmp_workspace():
++    with tempfile.TemporaryDirectory() as d:
++        yield Path(d)
++
++
++class TestSafeResolvePath:
++    def test_normal_path_inside_workspace(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        result = sec.safe_resolve_path("src/main.py")
++        assert result == (tmp_workspace / "src/main.py").resolve()
++
++    def test_path_traversal_with_dotdot(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        with pytest.raises(PathTraversalError):
++            sec.safe_resolve_path("../../../etc/passwd")
++
++    def test_path_traversal_sibling_directory(self, tmp_workspace):
++        parent = tmp_workspace.parent
++        sibling = parent / "sibling_dir"
++        sibling.mkdir(parents=True, exist_ok=True)
++        sec = SecurityContext(tmp_workspace)
++        with pytest.raises(PathTraversalError):
++            sec.safe_resolve_path(f"../{sibling.name}/secret.txt")
++
++    def test_absolute_path_rejected(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        with pytest.raises(PathTraversalError):
++            sec.safe_resolve_path(str(Path("/etc/passwd")))
++
++
++class TestIsSensitive:
++    def test_env_file_is_sensitive(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        assert sec.is_sensitive(Path(".env")) is True
++
++    def test_id_rsa_is_sensitive(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        assert sec.is_sensitive(Path("id_rsa")) is True
++
++    def test_pem_is_sensitive(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        assert sec.is_sensitive(Path("cert.pem")) is True
++
++    def test_normal_py_file_is_not_sensitive(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        assert sec.is_sensitive(Path("main.py")) is False
++
++
++class TestCheckCommand:
++    def test_normal_command_allowed(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        v = sec.check_command("ls -la")
++        assert v.allowed is True
++        assert v.needs_confirm is False
++
++    def test_blocked_command_rm_rf_root(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        v = sec.check_command("rm -rf /")
++        assert v.allowed is False
++
++    def test_dangerous_command_needs_confirm(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        v = sec.check_command("rm temp.txt")
++        assert v.allowed is True
++        assert v.needs_confirm is True
++
++    def test_too_long_command_rejected(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        v = sec.check_command("x" * 10_001)
++        assert v.allowed is False
++
++    def test_pip_install_needs_confirm(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        v = sec.check_command("pip install requests")
++        assert v.needs_confirm is True
++
++
++class TestSanitizeOutput:
++    def test_api_key_redacted(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        result = sec.sanitize_output("api_key=sk-abc123")
++        assert "sk-abc123" not in result
++        assert "***REDACTED***" in result
++
++    def test_token_redacted(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        result = sec.sanitize_output('token: "ghp_secret123"')
++        assert "ghp_secret123" not in result
++        assert "***REDACTED***" in result
++
++    def test_normal_text_unchanged(self, tmp_workspace):
++        sec = SecurityContext(tmp_workspace)
++        text = "Hello, this is normal output"
++        assert sec.sanitize_output(text) == text

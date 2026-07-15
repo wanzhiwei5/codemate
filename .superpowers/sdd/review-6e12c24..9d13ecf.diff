@@ -1,0 +1,201 @@
+﻿# Review package: 6e12c24..HEAD
+
+## Commits
+9d13ecf feat(core): add core protocol ABCs (ModelProvider, ToolProvider, OutputSink, Service)
+
+## Files changed
+ codemate/core/protocols.py | 108 +++++++++++++++++++++++++++++++++++++++++++++
+ tests/test_protocols.py    |  70 +++++++++++++++++++++++++++++
+ 2 files changed, 178 insertions(+)
+
+## Diff
+diff --git a/codemate/core/protocols.py b/codemate/core/protocols.py
+new file mode 100644
+index 0000000..888ece9
+--- /dev/null
++++ b/codemate/core/protocols.py
+@@ -0,0 +1,108 @@
++"""CodeMate 鏍稿績鍗忚 鈥斺€?4 涓娊璞″熀绫?""
++
++from __future__ import annotations
++
++from abc import ABC, abstractmethod
++from collections.abc import AsyncIterator
++from typing import Optional
++
++from .types import (
++    ModelResponse, StreamChunk, ToolContext, ToolDef,
++    ToolResult, Usage, SessionContext,
++)
++
++
++class ModelProvider(ABC):
++    """LLM 妯″瀷閫傞厤鍣?""
++
++    @abstractmethod
++    async def chat(
++        self, messages: list[dict], tools: list[dict],
++    ) -> ModelResponse:
++        """鍚屾杩斿洖瀹屾暣鍝嶅簲"""
++        ...
++
++    @abstractmethod
++    async def chat_stream(
++        self, messages: list[dict], tools: list[dict],
++    ) -> AsyncIterator[StreamChunk]:
++        """娴佸紡杩斿洖鍝嶅簲鍧?""
++        ...
++
++
++class ToolProvider(ABC):
++    """宸ュ叿鏉ユ簮 鈥斺€?鍐呯疆宸ュ叿鍜?MCP 宸ュ叿缁熶竴鎺ュ彛"""
++
++    prefix: str = ""
++
++    @abstractmethod
++    def definitions(self) -> list[ToolDef]:
++        """杩斿洖涓嶅甫鍓嶇紑鐨勫師濮嬪伐鍏峰畾涔夊垪琛?""
++        ...
++
++    @abstractmethod
++    async def execute(
++        self, name: str, args: dict, ctx: ToolContext,
++    ) -> ToolResult:
++        """鎵ц宸ュ叿锛宯ame 涓轰笉甯﹀墠缂€鐨勫師濮嬪悕"""
++        ...
++
++
++class OutputSink(ABC):
++    """杈撳嚭鐩爣 鈥斺€?瑙ｈ€?Agent 寰幆鍜岀粓绔緭鍑?""
++
++    def on_reasoning(self, chunk: str) -> None:
++        ...
++
++    def on_text(self, chunk: str) -> None:
++        ...
++
++    def on_tool_start(self, tool_id: str, name: str, args: dict) -> None:
++        ...
++
++    def on_tool_result(self, tool_id: str, name: str, result: ToolResult) -> None:
++        ...
++
++    def on_tool_error(self, tool_id: str, name: str, error: Exception) -> None:
++        ...
++
++    def on_error(self, error: str) -> None:
++        ...
++
++    def on_finish(self, usage: Usage) -> None:
++        ...
++
++
++class Service(ABC):
++    """鐢熷懡鍛ㄦ湡閽╁瓙 鈥斺€?鍦?Agent Loop 鐨勫叧閿妭鐐规敞鍏ヨ涓?""
++
++    def on_session_start(self, ctx: SessionContext) -> None:
++        ...
++
++    def on_session_end(self, ctx: SessionContext) -> None:
++        ...
++
++    def on_pre_llm(
++        self, messages: list[dict], tools: list[dict],
++    ) -> Optional[list[dict]]:
++        """鍙慨鏀?prompt 鎴栬繑鍥炴秷鎭互鐭矾 LLM 璋冪敤"""
++        return None
++
++    def on_post_llm(
++        self, response: ModelResponse,
++    ) -> Optional[ModelResponse]:
++        """鍙浛鎹㈠搷搴旂敤浜庢牎楠?閲嶈瘯"""
++        return None
++
++    def on_pre_tool(self, tool_id: str, name: str, args: dict) -> None:
++        ...
++
++    def on_post_tool(self, tool_id: str, name: str, result: ToolResult) -> None:
++        ...
++
++    def on_tool_error(self, tool_id: str, name: str, error: Exception) -> None:
++        ...
++
++    def describe(self) -> str:
++        """杩斿洖鏈嶅姟鑳藉姏鎻忚堪锛岀敱 PromptBuilder 娉ㄥ叆 system prompt"""
++        return ""
+diff --git a/tests/test_protocols.py b/tests/test_protocols.py
+new file mode 100644
+index 0000000..57f4b41
+--- /dev/null
++++ b/tests/test_protocols.py
+@@ -0,0 +1,70 @@
++"""娴嬭瘯鏍稿績鍗忚鐨勬娊璞℃柟娉曠鍚嶅拰榛樿瀹炵幇"""
++
++import pytest
++from codemate.core.protocols import ModelProvider, ToolProvider, OutputSink, Service
++from codemate.core.types import (
++    ToolResult, ToolDef, ToolContext, ModelResponse,
++    StreamChunk, Usage, SessionContext,
++)
++
++
++class TestModelProvider:
++    def test_cannot_instantiate_directly(self):
++        with pytest.raises(TypeError):
++            ModelProvider()
++
++    def test_subclass_must_implement_chat(self):
++        class Incomplete(ModelProvider):
++            pass
++        with pytest.raises(TypeError):
++            Incomplete()
++
++
++class TestToolProvider:
++    def test_default_prefix_is_empty(self):
++        class MyProvider(ToolProvider):
++            def definitions(self):
++                return []
++            async def execute(self, name, args, ctx):
++                return ToolResult(ok=True, output="ok")
++        p = MyProvider()
++        assert p.prefix == ""
++
++    def test_definitions_must_be_implemented(self):
++        with pytest.raises(TypeError):
++            ToolProvider()
++
++
++class TestOutputSink:
++    def test_default_methods_do_not_raise(self):
++        class MySink(OutputSink):
++            pass
++        sink = MySink()
++        sink.on_reasoning("think")
++        sink.on_text("hello")
++        sink.on_tool_start("id1", "read", {"path": "x"})
++        sink.on_tool_result("id1", "read", ToolResult(ok=True, output="ok"))
++        sink.on_tool_error("id1", "read", Exception("fail"))
++        sink.on_error("general error")
++        sink.on_finish(Usage(prompt_tokens=1, completion_tokens=1, total_tokens=2))
++
++
++class TestService:
++    def test_default_describe_returns_empty(self):
++        class MyService(Service):
++            pass
++        svc = MyService()
++        assert svc.describe() == ""
++
++    def test_default_on_pre_llm_returns_none(self):
++        class MyService(Service):
++            pass
++        svc = MyService()
++        assert svc.on_pre_llm([], []) is None
++
++    def test_default_on_post_llm_returns_none(self):
++        class MyService(Service):
++            pass
++        svc = MyService()
++        resp = ModelResponse(content="ok", tool_calls=[], finish_reason="stop", usage=None)
++        assert svc.on_post_llm(resp) is None

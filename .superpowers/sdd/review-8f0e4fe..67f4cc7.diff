@@ -1,0 +1,754 @@
+﻿# Review: 8f0e4fe..HEAD
+67f4cc7 feat(core): add StreamCollator and Agent main loop
+
+ codemate/core/agent.py | 262 ++++++++++++++++++++++++++
+ tests/test_agent.py    | 486 ++++++++-----------------------------------------
+ 2 files changed, 339 insertions(+), 409 deletions(-)
+
+diff --git a/codemate/core/agent.py b/codemate/core/agent.py
+new file mode 100644
+index 0000000..96252b9
+--- /dev/null
++++ b/codemate/core/agent.py
+@@ -0,0 +1,262 @@
++"""Agent 鏍稿績寰幆 + 娴佸紡鏀堕泦鍣?""
++
++from __future__ import annotations
++
++import asyncio
++import json
++from collections.abc import AsyncIterator
++from typing import Optional
++
++from .types import (
++    ModelResponse, StreamChunk, ToolCall, ToolResult,
++    ToolContext, SessionContext,
++)
++from .protocols import ModelProvider, ToolProvider, OutputSink, Service
++from .prompt_builder import PromptBuilder
++
++
++class StreamCollator:
++    """灏嗘祦寮?StreamChunk 绱Н涓哄畬鏁寸殑 content + tool_calls"""
++
++    def __init__(self) -> None:
++        self.content_parts: list[str] = []
++        self.reasoning_parts: list[str] = []
++        self.tool_bufs: dict[int, dict] = {}
++        self.finish_reason: Optional[str] = None
++        self.usage: Optional[dict] = None
++
++    def feed(self, chunk: StreamChunk) -> None:
++        if chunk["delta_reasoning"]:
++            self.reasoning_parts.append(chunk["delta_reasoning"])
++        if chunk["delta_content"]:
++            self.content_parts.append(chunk["delta_content"])
++        for dtc in chunk.get("delta_tool_calls", []):
++            idx = dtc["index"]
++            if idx not in self.tool_bufs:
++                self.tool_bufs[idx] = {"id": None, "name": None, "arguments": ""}
++            buf = self.tool_bufs[idx]
++            if dtc.get("id"):
++                buf["id"] = dtc["id"]
++            if dtc.get("name"):
++                buf["name"] = dtc["name"]
++            buf["arguments"] += dtc.get("arguments", "")
++        if chunk.get("finish_reason"):
++            self.finish_reason = chunk["finish_reason"]
++
++    def result(self) -> tuple[str, dict[int, dict], Optional[str], Optional[dict]]:
++        content = "".join(self.content_parts)
++        return (content, dict(self.tool_bufs), self.finish_reason, self.usage)
++
++
++class Agent:
++    """鍗忚瀵煎悜 Agent 涓诲惊鐜?""
++
++    def __init__(
++        self,
++        model: ModelProvider,
++        tools: list[ToolProvider],
++        sink: OutputSink,
++        services: list[Service],
++    ) -> None:
++        self.model = model
++        self.tools = tools
++        self.sink = sink
++        self.services = services
++        self.prompt_builder = PromptBuilder()
++
++    async def run(self, user_input: str, ctx: SessionContext) -> None:
++        system_prompt = self.prompt_builder.build(ctx, self._merge_tool_defs(), self.services)
++        messages: list[dict] = [
++            {"role": "system", "content": system_prompt},
++            {"role": "user", "content": user_input},
++        ]
++        steps = 0
++        max_steps = ctx.config.get("max_steps", 10)
++
++        for svc in self.services:
++            svc.on_session_start(ctx)
++
++        while steps < max_steps:
++            steps += 1
++            tool_defs = self._merge_tool_defs()
++
++            cached = False
++            for svc in self.services:
++                result = svc.on_pre_llm(messages, tool_defs)
++                if result is not None:
++                    messages.append({"role": "assistant", "content": result})
++                    cached = True
++                    break
++            if cached:
++                continue
++
++            collator = StreamCollator()
++            async for chunk in self.model.chat_stream(messages, tool_defs):
++                if chunk["delta_reasoning"]:
++                    self.sink.on_reasoning(chunk["delta_reasoning"])
++                if chunk["delta_content"]:
++                    self.sink.on_text(chunk["delta_content"])
++                collator.feed(chunk)
++
++            content, tool_bufs, finish, usage = collator.result()
++
++            if not tool_bufs:
++                response = ModelResponse(
++                    content=content, tool_calls=[], finish_reason=finish, usage=usage,
++                )
++                for svc in self.services:
++                    modified = svc.on_post_llm(response)
++                    if modified:
++                        response = modified
++                messages.append({"role": "assistant", "content": content})
++                self.sink.on_finish(response.get("usage", {}))
++                break
++
++            tool_calls: list[ToolCall] = []
++            for index in sorted(tool_bufs.keys()):
++                buf = tool_bufs[index]
++                tool_calls.append(ToolCall(
++                    id=buf["id"] or f"call_{index}",
++                    name=buf["name"] or "",
++                    arguments=buf["arguments"],
++                ))
++
++            response = ModelResponse(
++                content=content, tool_calls=tool_calls, finish_reason=finish, usage=usage,
++            )
++            for svc in self.services:
++                modified = svc.on_post_llm(response)
++                if modified:
++                    response = modified
++                    tool_calls = modified.get("tool_calls", tool_calls)
++
++            messages.append({
++                "role": "assistant",
++                "content": content or None,
++                "tool_calls": [
++                    {
++                        "id": tc["id"],
++                        "type": "function",
++                        "function": {"name": tc["name"], "arguments": tc["arguments"]},
++                    }
++                    for tc in tool_calls
++                ],
++            })
++
++            results = await self._execute_tools(tool_calls, ctx)
++
++            for i, (tc, result) in enumerate(results):
++                if result["needs_confirm"]:
++                    approved = await self.sink.ask_confirmation(
++                        f"鎵ц {tc['name']}锛焅n{result['output']}\n[y/n]: "
++                    )
++                    if not approved:
++                        results[i] = (tc, ToolResult(ok=False, output="鐢ㄦ埛鍙栨秷鎿嶄綔"))
++                        self.sink.on_tool_error(tc["id"], tc["name"], Exception("鐢ㄦ埛鍙栨秷"))
++
++            for tc, result in results:
++                messages.append({
++                    "role": "tool",
++                    "tool_call_id": tc["id"],
++                    "content": result["output"],
++                })
++
++            messages = self._trim_messages(messages, ctx)
++
++        else:
++            messages.append({
++                "role": "user",
++                "content": "宸茶揪鍒版渶澶ф鏁伴檺鍒讹紝璇峰熀浜庡凡鏈変俊鎭粰鍑烘渶缁堢瓟妗堛€?,
++            })
++            for svc in self.services:
++                svc.on_pre_llm(messages, [])
++            final_response = await self.model.chat(messages, [])
++            for svc in self.services:
++                svc.on_post_llm(final_response)
++            self.sink.on_text(final_response["content"] or "")
++            self.sink.on_finish(final_response.get("usage", {}))
++
++        for svc in self.services:
++            svc.on_session_end(ctx)
++
++    def _merge_tool_defs(self) -> list[dict]:
++        result = []
++        for tp in self.tools:
++            for d in tp.definitions():
++                name = f"{tp.prefix}/{d['name']}" if tp.prefix else d["name"]
++                result.append({
++                    "name": name,
++                    "description": d["description"],
++                    "parameters": d["parameters"],
++                })
++        return result
++
++    async def _execute_tools(
++        self, tool_calls: list[ToolCall], ctx: SessionContext,
++    ) -> list[tuple[ToolCall, ToolResult]]:
++        async def execute_one(tc: ToolCall) -> tuple[ToolCall, ToolResult]:
++            tool_id = tc["id"]
++            name = tc["name"]
++            args = json.loads(tc["arguments"]) if tc["arguments"] else {}
++            tool_ctx = ToolContext(
++                workspace=str(ctx.workspace),
++                session_id=ctx.session_id,
++                security=None,
++            )
++            self.sink.on_tool_start(tool_id, name, args)
++            for svc in self.services:
++                svc.on_pre_tool(tool_id, name, args)
++
++            try:
++                result = await asyncio.wait_for(
++                    self._dispatch_tool(name, args, tool_ctx),
++                    timeout=ctx.config.get("tool_timeout", 30),
++                )
++                if result["ok"]:
++                    self.sink.on_tool_result(tool_id, name, result)
++                    for svc in self.services:
++                        svc.on_post_tool(tool_id, name, result)
++                else:
++                    self.sink.on_tool_error(tool_id, name, Exception(result["output"]))
++                    for svc in self.services:
++                        svc.on_tool_error(tool_id, name, Exception(result["output"]))
++                return (tc, result)
++            except asyncio.TimeoutError:
++                error_result = ToolResult(ok=False, output=f"宸ュ叿 {name} 鎵ц瓒呮椂")
++                self.sink.on_tool_error(tool_id, name, TimeoutError("鎵ц瓒呮椂"))
++                for svc in self.services:
++                    svc.on_tool_error(tool_id, name, TimeoutError("鎵ц瓒呮椂"))
++                return (tc, error_result)
++            except Exception as e:
++                error_result = ToolResult(ok=False, output=str(e))
++                self.sink.on_tool_error(tool_id, name, e)
++                for svc in self.services:
++                    svc.on_tool_error(tool_id, name, e)
++                return (tc, error_result)
++
++        raw_results = await asyncio.gather(*[execute_one(tc) for tc in tool_calls])
++        return list(raw_results)
++
++    async def _dispatch_tool(self, name: str, args: dict, ctx: ToolContext) -> ToolResult:
++        prefix, _, bare_name = name.rpartition("/")
++        for tp in self.tools:
++            if tp.prefix == prefix:
++                return await tp.execute(bare_name, args, ctx)
++        return ToolResult(ok=False, output=f"鏈壘鍒板伐鍏? {name}")
++
++    def _trim_messages(self, messages: list[dict], ctx: SessionContext) -> list[dict]:
++        max_turns = ctx.config.get("max_turns", 10)
++        max_chars = 30_000
++
++        result = list(messages)
++        for i in range(len(result)):
++            content = result[i].get("content")
++            if isinstance(content, str) and len(content) > max_chars:
++                result[i] = {**result[i], "content": content[:max_chars] + "...(鎴柇)"}
++
++        non_system = [m for m in result if m["role"] != "system"]
++        if len(non_system) > max_turns * 2:
++            system_msgs = [m for m in result if m["role"] == "system"]
++            result = system_msgs + non_system[-max_turns * 2:]
++
++        return result
+diff --git a/tests/test_agent.py b/tests/test_agent.py
+index 88b4ae1..2d1a6a1 100644
+--- a/tests/test_agent.py
++++ b/tests/test_agent.py
+@@ -1,409 +1,77 @@
+-"""
+-CodeMate 娴嬭瘯 鈥?瑕嗙洊鏍稿績缁勪欢
+-
+-娴嬭瘯绛栫暐锛堝弬鑰?Aider 鐨勬祴璇曡璁★級锛?-  - ToolRegistry锛氭敞鍐?鏌ユ壘/鎵ц/閿欒澶勭悊
+-  - 宸ュ叿鍑芥暟锛氭甯歌矾寰?+ 閿欒璺緞
+-  - Agent Loop锛歮ock httpx 妯℃嫙 3 绉嶅満鏅?-"""
+-
+-import sys
+-import tempfile
+-from pathlib import Path
+-
+-# 纭繚鑳藉鍏?codemate
+-sys.path.insert(0, str(Path(__file__).parent.parent))
+-
+-from codemate.tool_registry import ToolDefinition, ToolRegistry, ToolResult
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?ToolRegistry 娴嬭瘯 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-def test_tool_registry_register_and_list():
+-    """娉ㄥ唽宸ュ叿 鈫?list() 鑳借繑鍥?""
+-    registry = ToolRegistry()
+-
+-    tool = ToolDefinition(
+-        name="test_tool",
+-        description="娴嬭瘯宸ュ叿",
+-        parameters={"type": "object", "properties": {}},
+-        fn=lambda: ToolResult(ok=True, output="ok"),
+-    )
+-    registry.register(tool)
+-
+-    assert len(registry.list()) == 1
+-    assert registry.list()[0].name == "test_tool"
+-
+-
+-def test_tool_registry_find():
+-    """鎸夊悕绉版煡鎵惧伐鍏?""
+-    registry = ToolRegistry()
+-    tool = ToolDefinition(
+-        name="find_me",
+-        description="鑳借鎵惧埌",
+-        parameters={"type": "object", "properties": {}},
+-        fn=lambda: ToolResult(ok=True, output="found"),
+-    )
+-    registry.register(tool)
+-
+-    assert registry.find("find_me") is not None
+-    assert registry.find("nonexistent") is None
+-
+-
+-def test_tool_registry_duplicate_name():
+-    """閲嶅娉ㄥ唽搴旀姤閿?""
+-    registry = ToolRegistry()
+-    tool = ToolDefinition(
+-        name="dup", description="", parameters={"type": "object", "properties": {}},
+-        fn=lambda: ToolResult(ok=True, output=""),
+-    )
+-    registry.register(tool)
+-
+-    try:
+-        registry.register(tool)
+-        assert False, "搴旇鎶涘嚭 ValueError"
+-    except ValueError:
+-        pass
+-
+-
+-def test_tool_execute_unknown():
+-    """鎵ц涓嶅瓨鍦ㄧ殑宸ュ叿搴旇繑鍥為敊璇紝涓嶆姏寮傚父"""
+-    registry = ToolRegistry()
+-    result = registry.execute("no_such_tool", {})
+-    assert not result.ok
+-    assert "鏈煡宸ュ叿" in result.output
+-
+-
+-def test_tool_execute_runtime_error():
+-    """宸ュ叿鎵ц鏃舵姏寮傚父搴旇 catch 骞惰繑鍥?ToolResult(ok=False)"""
+-    registry = ToolRegistry()
+-
+-    def failing_fn():
+-        raise RuntimeError("妯℃嫙閿欒")
+-
+-    tool = ToolDefinition(
+-        name="fail_tool", description="", parameters={"type": "object", "properties": {}},
+-        fn=failing_fn,
+-    )
+-    registry.register(tool)
+-
+-    result = registry.execute("fail_tool", {})
+-    assert not result.ok
+-    assert "妯℃嫙閿欒" in result.output
+-    assert "RuntimeError" in result.output
+-
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?宸ュ叿鍑芥暟娴嬭瘯 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-def test_list_files(tmp_path, monkeypatch):
+-    """list_files 搴旇繑鍥炵洰褰曠粨鏋?""
+-    monkeypatch.chdir(tmp_path)
+-    from codemate.tools.list_files import list_files
+-
+-    # 鍒涘缓娴嬭瘯鏂囦欢
+-    (tmp_path / "hello.py").write_text("print('hello')")
+-    (tmp_path / "sub").mkdir()
+-    (tmp_path / "sub" / "world.py").write_text("print('world')")
+-
+-    # 璺宠繃闅愯棌鐩綍
+-    (tmp_path / "__pycache__").mkdir()
+-
+-    result = list_files(str(tmp_path), max_depth=2)
+-    assert result.ok
+-    assert "hello.py" in result.output
+-    assert "world.py" in result.output
+-    assert "__pycache__" not in result.output  # 搴旇琚烦杩?-
+-
+-def test_read_file(tmp_path, monkeypatch):
+-    """read_file 搴旇繑鍥炴枃浠跺唴瀹?""
+-    monkeypatch.chdir(tmp_path)
+-    from codemate.tools.read_file import read_file
+-
+-    f = tmp_path / "test.txt"
+-    f.write_text("hello\nworld\n")
+-
+-    result = read_file(str(f))
+-    assert result.ok
+-    assert "hello" in result.output
+-
+-
+-def test_read_file_not_found():
+-    """璇诲彇涓嶅瓨鍦ㄧ殑鏂囦欢搴旇繑鍥為敊璇?""
+-    from codemate.tools.read_file import read_file
+-
+-    result = read_file("/nonexistent/file.txt")
+-    assert not result.ok
+-    assert "璺緞琚嫆缁? in result.output or "涓嶅瓨鍦? in result.output
+-
+-
+-def test_edit_file(tmp_path, monkeypatch):
+-    """SEARCH/REPLACE 缂栬緫鏂囦欢"""
+-    monkeypatch.chdir(tmp_path)
+-    from codemate.tools.edit_file import edit_file
+-
+-    f = tmp_path / "test.py"
+-    f.write_text("print('old')\nprint('keep')\n")
+-
+-    result = edit_file(str(f), "print('old')", "print('new')")
+-    assert result.ok
+-
+-    content = f.read_text()
+-    assert "print('new')" in content
+-    assert "print('keep')" in content
+-
+-
+-def test_edit_file_not_found(tmp_path, monkeypatch):
+-    """SEARCH 鏂囨湰涓嶅瓨鍦ㄦ椂搴旇繑鍥為敊璇?""
+-    monkeypatch.chdir(tmp_path)
+-    from codemate.tools.edit_file import edit_file
+-
+-    f = tmp_path / "test.py"
+-    f.write_text("original content")
+-
+-    result = edit_file(str(f), "nonexistent", "replacement")
+-    assert not result.ok
+-    assert "鏈壘鍒? in result.output
+-
+-
+-def test_run_command_basic():
+-    """鍩虹鍛戒护鎵ц"""
+-    from codemate.tools.run_command import run_command
+-
+-    result = run_command("echo hello")
+-    assert result.ok
+-    assert "hello" in result.output
+-
+-
+-def test_run_command_dangerous_blocked():
+-    """鍗遍櫓鍛戒护搴旇鎷︽埅"""
+-    from codemate.tools.run_command import run_command
+-
+-    result = run_command("rm -rf /")
+-    assert not result.ok
+-    assert "瀹夊叏鎷︽埅" in result.output
+-
+-
+-def test_search_code(tmp_path, monkeypatch):
+-    """search_code 搴旇兘鎵惧埌鍖归厤鐨勬枃鏈?""
+-    monkeypatch.chdir(tmp_path)
+-    from codemate.tools.search_code import search_code
+-
+-    (tmp_path / "hello.py").write_text("def greet():\n    print('hello')")
+-    (tmp_path / "ignored.txt").write_text("hello world")
+-
+-    result = search_code("greet", str(tmp_path), include="*.py")
+-    assert result.ok
+-    assert "greet" in result.output
+-
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?Agent Loop 娴嬭瘯 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-def test_agent_loop_assistant_response():
+-    """Agent Loop 搴旇兘澶勭悊妯″瀷鐩存帴杩斿洖鏂囨湰"""
+-    from codemate.agent_loop import run_agent_loop
+-
+-    class MockModel:
+-        def __init__(self):
+-            self.call_count = 0
+-
+-        def next(self, messages):
+-            self.call_count += 1
+-            return {"type": "assistant", "content": "浠诲姟瀹屾垚"}
+-
+-    class MockRegistry:
+-        def list(self):
+-            return []
+-
+-        def execute(self, name, args, context=None):
+-            return ToolResult(ok=True, output="")
+-
+-    result = run_agent_loop(MockModel(), MockRegistry(), [
+-        {"role": "system", "content": "浣犳槸涓€涓姪鎵?},
+-        {"role": "user", "content": "hi"},
+-    ])
+-
+-    assert result[-1]["role"] == "assistant"
+-    assert "浠诲姟瀹屾垚" in result[-1]["content"]
+-
+-
+-def test_agent_loop_tool_then_assistant():
+-    """Agent Loop 搴旇兘澶勭悊 璋冨伐鍏?鈫?鍐嶅洖绛?鐨勬祦绋?""
+-    from codemate.agent_loop import run_agent_loop
+-
+-    class MockModel:
+-        def __init__(self):
+-            self.step = 0
+-
+-        def next(self, messages):
+-            self.step += 1
+-            if self.step == 1:
+-                return {
+-                    "type": "tool_calls",
+-                    "content": "璁╂垜鏌ヤ竴涓?..",
+-                    "tool_calls": [
+-                        {
+-                            "id": "call_1",
+-                            "type": "function",
+-                            "function": {"name": "my_tool", "arguments": '{"x": 1}'},
+-                        }
+-                    ],
+-                }
+-            return {"type": "assistant", "content": "鏌ュ埌浜嗙粨鏋滄槸42"}
+-
+-    class MockRegistry:
+-        def execute(self, name, args, context=None):
+-            return ToolResult(ok=True, output="42")
+-
+-    result = run_agent_loop(MockModel(), MockRegistry(), [
+-        {"role": "system", "content": "浣犳槸涓€涓姪鎵?},
+-        {"role": "user", "content": "鏌ヤ竴涓?},
+-    ])
+-
+-    assert result[-1]["role"] == "assistant"
+-    assert "42" in result[-1]["content"]
+-
+-    # 宸ュ叿缁撴灉搴斿湪娑堟伅涓?-    tool_msgs = [m for m in result if m["role"] == "tool"]
+-    assert len(tool_msgs) == 1
+-    assert tool_msgs[0]["content"] == "42"
+-
+-
+-def test_agent_loop_max_steps():
+-    """瓒呮鏁版椂搴旇嚜鍔ㄧ粓姝?""
+-    from codemate.agent_loop import run_agent_loop
+-
+-    class AlwaysCallTool:
+-        def next(self, messages):
+-            return {
+-                "type": "tool_calls",
+-                "content": "",
+-                "tool_calls": [
+-                    {
+-                        "id": "call_x",
+-                        "type": "function",
+-                        "function": {"name": "my_tool", "arguments": "{}"},
+-                    }
+-                ],
+-            }
+-
+-    result = run_agent_loop(
+-        AlwaysCallTool(),
+-        ToolRegistry(),  # 绌烘敞鍐岃〃锛屼换浣曞伐鍏疯皟鐢ㄩ兘浼氬け璐?-        [{"role": "system", "content": "x"}, {"role": "user", "content": "x"}],
+-        max_steps=3,
+-    )
+-
+-    assert "鏈€澶у伐鍏疯皟鐢ㄦ鏁伴檺鍒? in result[-1]["content"]
+-
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?Repo Map 娴嬭瘯 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-def test_repo_map(tmp_path):
+-    """Repo Map 搴旇兘鐢熸垚鐩綍缁撴瀯"""
+-    from codemate.repo_map import build_repo_map
+-
+-    (tmp_path / "src").mkdir()
+-    (tmp_path / "src" / "main.py").write_text("")
+-    (tmp_path / "src" / "utils.py").write_text("")
+-    (tmp_path / "node_modules").mkdir()  # 搴旇蹇界暐
+-    (tmp_path / "node_modules" / "dep").mkdir()
+-
+-    result = build_repo_map(str(tmp_path))
+-    assert result is not None
+-    assert "main.py" in result
+-    assert "node_modules" not in result  # 搴旇璺宠繃
+-
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?cli.pop_max_steps_message 娴嬭瘯 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-def test_pop_max_steps_message_removes_termination():
+-    """瓒呮鏁扮粓姝㈡秷鎭簲琚Щ闄?""
+-    from codemate.cli import pop_max_steps_message
+-    msgs = [
+-        {"role": "user", "content": "hi"},
+-        {"role": "assistant", "content": "宸茶揪鍒版渶澶у伐鍏疯皟鐢ㄦ鏁伴檺鍒?(10)锛屽凡鍋滄褰撳墠浠诲姟銆?},
+-    ]
+-    result = pop_max_steps_message(msgs)
+-    assert len(result) == 1
+-    assert result[0]["role"] == "user"
+-
+-
+-def test_pop_max_steps_message_keeps_normal():
+-    """姝ｅ父娑堟伅涓嶅簲琚Щ闄?""
+-    from codemate.cli import pop_max_steps_message
+-    msgs = [
+-        {"role": "user", "content": "hi"},
+-        {"role": "assistant", "content": "浠诲姟瀹屾垚"},
+-    ]
+-    result = pop_max_steps_message(msgs)
+-    assert len(result) == 2
+-
+-
+-def test_pop_max_steps_message_empty():
+-    """绌哄垪琛ㄥ拰鍗曟潯娑堟伅涓嶅簲鎶ラ敊"""
+-    from codemate.cli import pop_max_steps_message
+-    assert pop_max_steps_message([]) == []
+-    result = pop_max_steps_message([{"role": "user", "content": "hi"}])
+-    assert result == [{"role": "user", "content": "hi"}]
+-
+-
+-# 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?鍏ュ彛 鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺愨晲鈺?-
+-if __name__ == "__main__":
+-    # 绠€鍗曟墜鍔ㄨ繍琛?-    test_tool_registry_register_and_list()
+-    print("鉁?test_tool_registry_register_and_list")
+-
+-    test_tool_registry_find()
+-    print("鉁?test_tool_registry_find")
+-
+-    test_tool_registry_duplicate_name()
+-    print("鉁?test_tool_registry_duplicate_name")
+-
+-    test_tool_execute_unknown()
+-    print("鉁?test_tool_execute_unknown")
+-
+-    test_tool_execute_runtime_error()
+-    print("鉁?test_tool_execute_runtime_error")
+-
+-    import tempfile
+-    from pathlib import Path
+-    with tempfile.TemporaryDirectory() as tmp:
+-        test_list_files(Path(tmp))
+-    print("鉁?test_list_files")
+-
+-    with tempfile.TemporaryDirectory() as tmp:
+-        test_read_file(Path(tmp))
+-    print("鉁?test_read_file")
+-
+-    test_read_file_not_found()
+-    print("鉁?test_read_file_not_found")
+-
+-    test_edit_file_not_found(Path(tempfile.mkdtemp()))
+-    print("鉁?test_edit_file_not_found")
+-
+-    test_run_command_basic()
+-    print("鉁?test_run_command_basic")
+-
+-    test_run_command_dangerous_blocked()
+-    print("鉁?test_run_command_dangerous_blocked")
+-
+-    test_agent_loop_assistant_response()
+-    print("鉁?test_agent_loop_assistant_response")
+-
+-    test_agent_loop_tool_then_assistant()
+-    print("鉁?test_agent_loop_tool_then_assistant")
+-
+-    test_agent_loop_max_steps()
+-    print("鉁?test_agent_loop_max_steps")
+-
+-    test_pop_max_steps_message_removes_termination()
+-    print("鉁?test_pop_max_steps_message_removes_termination")
+-
+-    test_pop_max_steps_message_keeps_normal()
+-    print("鉁?test_pop_max_steps_message_keeps_normal")
+-
+-    test_pop_max_steps_message_empty()
+-    print("鉁?test_pop_max_steps_message_empty")
+-
+-    print("\n馃帀 鎵€鏈夋祴璇曢€氳繃锛?)
++"""娴嬭瘯 Agent 鏍稿績寰幆鍜?StreamCollator"""
++
++import pytest
++from codemate.core.agent import StreamCollator
++from codemate.core.types import StreamChunk, DeltaToolCall
++
++
++class TestStreamCollator:
++    def test_single_text_chunk(self):
++        c = StreamCollator()
++        c.feed(StreamChunk(
++            delta_content="Hello, ", delta_reasoning="",
++            delta_tool_calls=[], finish_reason=None,
++        ))
++        c.feed(StreamChunk(
++            delta_content="world!", delta_reasoning="",
++            delta_tool_calls=[], finish_reason="stop",
++        ))
++        content, bufs, finish, _ = c.result()
++        assert content == "Hello, world!"
++        assert finish == "stop"
++        assert bufs == {}
++
++    def test_stream_with_reasoning(self):
++        c = StreamCollator()
++        c.feed(StreamChunk(
++            delta_content="", delta_reasoning="Let me think",
++            delta_tool_calls=[], finish_reason=None,
++        ))
++        assert "".join(c.reasoning_parts) == "Let me think"
++
++    def test_parallel_tool_calls(self):
++        c = StreamCollator()
++        c.feed(StreamChunk(
++            delta_content="", delta_reasoning="",
++            delta_tool_calls=[
++                DeltaToolCall(id="call_0", index=0, name="read_file", arguments='{"path": '),
++                DeltaToolCall(id="call_1", index=1, name="read_file", arguments='{"path": '),
++            ],
++            finish_reason=None,
++        ))
++        c.feed(StreamChunk(
++            delta_content="", delta_reasoning="",
++            delta_tool_calls=[
++                DeltaToolCall(id=None, index=0, name=None, arguments='"a.py"}'),
++                DeltaToolCall(id=None, index=1, name=None, arguments='"b.py"}'),
++            ],
++            finish_reason="tool_calls",
++        ))
++        _, bufs, finish, _ = c.result()
++        assert finish == "tool_calls"
++        assert len(bufs) == 2
++        assert bufs[0]["name"] == "read_file"
++        assert bufs[0]["id"] == "call_0"
++        assert '"a.py"}' in bufs[0]["arguments"]
++        assert bufs[1]["name"] == "read_file"
++        assert bufs[1]["id"] == "call_1"
++        assert '"b.py"}' in bufs[1]["arguments"]
++
++    def test_tool_call_without_id_uses_none(self):
++        c = StreamCollator()
++        c.feed(StreamChunk(
++            delta_content="", delta_reasoning="",
++            delta_tool_calls=[
++                DeltaToolCall(id=None, index=0, name="search", arguments='{"q":"test"}'),
++            ],
++            finish_reason=None,
++        ))
++        _, bufs, _, _ = c.result()
++        assert bufs[0]["id"] is None
++
++    def test_empty_stream(self):
++        c = StreamCollator()
++        content, bufs, finish, _ = c.result()
++        assert content == ""
++        assert bufs == {}
++        assert finish is None

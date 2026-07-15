@@ -2,8 +2,9 @@
 import fnmatch
 import os
 from pathlib import Path
-from ..constants import TEXT_EXTENSIONS, filter_dirs
-from ..core.types import ToolResult, ToolContext
+
+from ..constants import IGNORE_DIRS, TEXT_EXTENSIONS
+from ..core.types import ToolContext, ToolResult
 
 
 async def search_code(args: dict, ctx: ToolContext) -> ToolResult:
@@ -18,7 +19,7 @@ async def search_code(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(ok=False, output=str(e))
 
     if include is None:
-        include = ";".join(TEXT_EXTENSIONS)
+        include = ";".join("*" + ext for ext in TEXT_EXTENSIONS)
 
     try:
         extensions = [e.strip() for e in include.split(";") if e.strip()]
@@ -26,7 +27,7 @@ async def search_code(args: dict, ctx: ToolContext) -> ToolResult:
         resolved_str = str(resolved)
 
         for root, dirs, files in os.walk(resolved_str):
-            dirs[:] = filter_dirs(dirs)
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS and not d.startswith(".")]
 
             for f in files:
                 if not any(fnmatch.fnmatch(f, ext) for ext in extensions):
