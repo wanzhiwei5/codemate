@@ -185,12 +185,14 @@ class Agent:
                 })
 
             messages = self._trim_messages(messages, ctx)
+            ctx.memory["messages"] = list(messages)
 
         else:
             messages.append({
                 "role": "user",
                 "content": "已达到最大步数限制，请基于已有信息给出最终答案。",
             })
+            ctx.memory["messages"] = list(messages)
             for svc in self.services:
                 await svc.on_pre_llm(messages, [])
             final_response = await self.model.chat(messages, [])
