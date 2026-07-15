@@ -1,13 +1,31 @@
 """内置工具提供器"""
 from ..core.protocols import ToolProvider
 from ..core.types import ToolContext, ToolDef, ToolResult
-from . import _edit_file, _list_files, _read_file, _run_command, _search_code
+from . import _edit_file, _list_files, _memory, _read_file, _run_command, _search_code
 
 
 class BuiltinToolProvider(ToolProvider):
     prefix: str = ""
 
     _REGISTRY = {
+        "memory": {
+            "def": ToolDef(
+                name="memory",
+                description="管理跨会话记忆：remember(记住)/recall(回忆)/forget(忘记)",
+                parameters={
+                    "type": "object",
+                    "properties": {
+                        "action": {"type": "string", "enum": ["remember", "recall", "forget"]},
+                        "content": {"type": "string", "description": "要记住的内容或查询文本"},
+                        "query": {"type": "string", "description": "recall 时的查询文本"},
+                        "id": {"type": "string", "description": "forget 时要删除的记忆 ID"},
+                        "tags": {"type": "array", "items": {"type": "string"}},
+                    },
+                    "required": ["action"],
+                },
+            ),
+            "fn": _memory.memory,
+        },
         "read_file": {
             "def": ToolDef(
                 name="read_file",
