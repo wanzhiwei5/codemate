@@ -1,5 +1,7 @@
 from __future__ import annotations
+
 from abc import ABC, abstractmethod
+
 
 class Embedder(ABC):
     @abstractmethod
@@ -21,12 +23,22 @@ class OpenAIEmbedder(Embedder):
     async def embed(self, text: str) -> list[float]:
         import httpx
         async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self._base_url}/embeddings", headers={"Authorization": f"Bearer {self._api_key}"}, json={"model": self._model, "input": text}, timeout=30)
+            resp = await client.post(
+                f"{self._base_url}/embeddings",
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                json={"model": self._model, "input": text},
+                timeout=30,
+            )
             resp.raise_for_status()
             return resp.json()["data"][0]["embedding"]
     async def batch_embed(self, texts: list[str]) -> list[list[float]]:
         import httpx
         async with httpx.AsyncClient() as client:
-            resp = await client.post(f"{self._base_url}/embeddings", headers={"Authorization": f"Bearer {self._api_key}"}, json={"model": self._model, "input": texts}, timeout=60)
+            resp = await client.post(
+                f"{self._base_url}/embeddings",
+                headers={"Authorization": f"Bearer {self._api_key}"},
+                json={"model": self._model, "input": texts},
+                timeout=60,
+            )
             resp.raise_for_status()
             return [d["embedding"] for d in resp.json()["data"]]

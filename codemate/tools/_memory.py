@@ -1,5 +1,5 @@
 """记忆工具 —— LLM 可调用的记忆操作"""
-from ..core.types import ToolResult, ToolContext
+from ..core.types import ToolContext, ToolResult
 
 
 async def memory(args: dict, ctx: ToolContext) -> ToolResult:
@@ -8,7 +8,10 @@ async def memory(args: dict, ctx: ToolContext) -> ToolResult:
         return ToolResult(ok=False, output="记忆服务未启用")
     action = args.get("action", "recall")
     if action == "remember":
-        eid = await manager.remember(args["content"], ctx["session_id"], ctx["workspace"], source="manual", tags=args.get("tags", []))
+        eid = await manager.remember(
+            args["content"], ctx["session_id"], ctx["workspace"],
+            source="manual", tags=args.get("tags", []),
+        )
         return ToolResult(ok=True, output=f"已记住 (id={eid[:8]})")
     elif action == "recall":
         entries = await manager.recall(args.get("query", args.get("content", "")), top_k=5)

@@ -1,17 +1,24 @@
 from __future__ import annotations
+
 import uuid
 from datetime import datetime, timedelta
-from .types import MemoryEntry, MemoryQuery
-from .repository import MemoryRepository
+
 from .embedder import Embedder
+from .repository import MemoryRepository
+from .types import MemoryEntry, MemoryQuery
+
 
 class MemoryManager:
     def __init__(self, repo: MemoryRepository, embedder: Embedder) -> None:
         self._repo = repo
         self._embedder = embedder
-    async def remember(self, content: str, session_id: str, project: str, source: str = "conversation", tags: list[str] | None = None) -> str:
+    async def remember(self, content: str, session_id: str, project: str,
+                       source: str = "conversation", tags: list[str] | None = None) -> str:
         eid = uuid.uuid4().hex
-        entry = MemoryEntry(id=eid, session_id=session_id, project=project, content=content, source=source, tags=tags or [])
+        entry = MemoryEntry(
+            id=eid, session_id=session_id, project=project,
+            content=content, source=source, tags=tags or [],
+        )
         entry.embedding = await self._embedder.embed(content)
         await self._repo.add(entry)
         return eid
@@ -23,7 +30,10 @@ class MemoryManager:
         return eid
     async def recall(self, text: str, project: str | None = None, top_k: int = 5) -> list[MemoryEntry]:
         vec = await self._embedder.embed(text)
-        return await self._repo.search(MemoryQuery(text=text, embedding=vec, top_k=top_k, project=project, min_score=0.3))
+        return await self._repo.search(
+            MemoryQuery(text=text, embedding=vec, top_k=top_k,
+                       project=project, min_score=0.3),
+        )
     async def recent(self, project: str, limit: int = 10) -> list[MemoryEntry]:
         entries = await self._repo.list(project=project, limit=limit)
         return sorted(entries, key=lambda e: e.created_at, reverse=True)[:limit]

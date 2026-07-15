@@ -1,9 +1,12 @@
 from __future__ import annotations
+
 import json
 from pathlib import Path
+
 from ..core.protocols import Service
 from ..core.types import SessionContext
 from ..memory.manager import MemoryManager
+
 
 class MemoryService(Service):
     def __init__(self, manager: MemoryManager, model, project: str, max_turns: int = 20) -> None:
