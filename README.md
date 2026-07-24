@@ -126,6 +126,22 @@ pytest tests/ -v
 # 79 passed
 ```
 
+## 配置
+
+四层优先级：CLI 参数 > 环境变量 > 项目级 `.codemate/config.yaml` > 全局 `~/.codemate/config.yaml` > 默认值。详见 `config.example.yaml`。
+
+## Docker
+
+```bash
+docker compose run --rm codemate "列出文件"
+```
+
+镜像大小 ~150MB，工作目录统一为 `/workspace`。详见 `Dockerfile`。
+
+## 生产落地
+
+CI/CD 流水线、版本规划、安全体系、发布检查清单详见 [PRODUCTION_ROADMAP.md](PRODUCTION_ROADMAP.md)。
+
 ## 参考
 
 - [MiniCode](https://github.com/LiuMengxuan04/MiniCode) — 轻量 Claude Code 实现
