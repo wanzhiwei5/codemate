@@ -1,0 +1,15 @@
+# CodeMate 配置文件模板
+# 全局: ~/.codemate/config.yaml
+# 项目: ./.codemate/config.yaml
+
+model: deepseek-chat
+max_steps: 10
+max_turns: 10
+tool_timeout: 30
+
+memory:
+  enabled: false
+
+git:
+  auto_commit: false
+  auto_push: false

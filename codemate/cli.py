@@ -8,6 +8,7 @@ import os
 import sys
 from pathlib import Path
 
+from .config import load_config
 from .core.agent import Agent
 from .core.security import SecurityContext
 from .core.types import SessionContext
@@ -41,9 +42,12 @@ def main() -> None:
     workspace = Path.cwd()
     session_id = os.urandom(4).hex()
 
+    config = load_config({"model": args.model, "max_steps": args.max_steps})
+    config["use_repo_map"] = not args.no_repo_map
+
     ctx = SessionContext(
         session_id=session_id, workspace=workspace,
-        config={"max_steps": args.max_steps, "model": args.model, "use_repo_map": not args.no_repo_map},
+        config=config,
     )
 
     api_key = os.environ.get("DEEPSEEK_API_KEY")
@@ -52,7 +56,7 @@ def main() -> None:
 
     base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 
-    model = OpenAiCompatibleProvider(base_url=base_url, api_key=api_key, model=args.model)
+    model = OpenAiCompatibleProvider(base_url=base_url, api_key=api_key, model=config["model"])
     tools = [BuiltinToolProvider()]
     sink = TerminalOutput()
     services = [TelemetryService()]
