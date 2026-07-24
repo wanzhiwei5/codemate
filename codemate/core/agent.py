@@ -44,6 +44,8 @@ class StreamCollator:
             buf["arguments"] += dtc.get("arguments", "")
         if chunk.get("finish_reason"):
             self.finish_reason = chunk["finish_reason"]
+        if chunk.get("usage"):
+            self.usage = chunk["usage"]
 
     def result(self) -> tuple[str, dict[int, dict], str | None, dict | None]:
         content = "".join(self.content_parts)
@@ -162,7 +164,10 @@ class Agent:
                         f"执行 {tc['name']}？\n{result['output']}\n[y/n]: "
                     )
                     if approved:
-                        confirmed_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+                        try:
+                            confirmed_args = json.loads(tc["arguments"]) if tc["arguments"] else {}
+                        except json.JSONDecodeError:
+                            confirmed_args = {}
                         confirmed_args["confirm"] = True
                         result = await self._dispatch_tool(
                             tc["name"], confirmed_args,
@@ -198,7 +203,11 @@ class Agent:
             ctx.memory["messages"] = list(messages)
             for svc in self.services:
                 await svc.on_pre_llm(messages, [])
-            final_response = await self.model.chat(messages, [])
+            try:
+                final_response = await self.model.chat(messages, [])
+            except Exception as e:
+                self.sink.on_error(f"最终总结调用失败: {e}")
+                final_response = {"content": "", "usage": {}}
             for svc in self.services:
                 await svc.on_post_llm(final_response)
             self.sink.on_text(final_response["content"] or "")

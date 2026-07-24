@@ -46,12 +46,15 @@ class MemoryService(Service):
         return None
 
     async def _llm_summarize(self, messages: list[dict]) -> str:
-        lines = [m.get("content", "")[:300] for m in messages[-6:]]
-        prompt = "用50字以内摘要以下对话的关键决策：\n" + "\n---\n".join(lines)
-        resp = await self._model.chat([{"role": "user", "content": prompt}], [])
-        return resp.get("content", "") or ""
+        try:
+            lines = [m.get("content", "")[:300] for m in messages[-6:]]
+            prompt = "用50字以内摘要以下对话的关键决策：\n" + "\n---\n".join(lines)
+            resp = await self._model.chat([{"role": "user", "content": prompt}], [])
+            return resp.get("content", "") or ""
+        except Exception:
+            return ""
 
     def _save_snapshot(self, session_id: str, messages: list[dict]) -> None:
-        path = Path.cwd() / ".codemate" / "sessions" / f"{session_id}.json"
+        path = Path(self._project) / ".codemate" / "sessions" / f"{session_id}.json"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(messages, ensure_ascii=False, default=str))

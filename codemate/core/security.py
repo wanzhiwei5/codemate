@@ -25,24 +25,38 @@ class SecurityContext:
         for p in [
             r"\.env$", r"\.env\..*", r"^credentials",
             r"secrets?", r"id_rsa", r"id_ed25519",
-            r"\.pem$", r"\.key$",
+            r"\.pem$", r"\.p12$", r"\.pfx$",
+            r"\.key$", r"\.htpasswd$", r"\.netrc$",
+            r"\.npmrc$", r"\.git-credentials$",
         ]
     ]
 
-    BLOCKED_COMMANDS = [
-        "rm -rf /", "sudo rm", "mkfs", "chmod 777",
-        "> /dev/sda", "dd if=",
-    ]
+    _BLOCKED_RE = [re.compile(r, re.IGNORECASE) for r in [
+        r"\brm\s+-rf\s+/",
+        r"\bsudo\s+rm\b",
+        r"\bmkfs\b",
+        r"\bchmod\s+777\b",
+        r">\s*/dev/sda",
+        r"\bdd\s+if=",
+        r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}",
+    ]]
 
-    DANGEROUS_COMMANDS = [
-        "rm ", "git push --force", "pip install",
-        "npm install -g", "docker rm", "shutdown", "reboot",
-    ]
+    _DANGEROUS_RE = [re.compile(r, re.IGNORECASE) for r in [
+        r"\brm\b",
+        r"\bgit\s+push\s+--force\b",
+        r"\bpip\s+install\b",
+        r"\bnpm\s+install\s+-g\b",
+        r"\bdocker\s+rm\b",
+        r"\bshutdown\b",
+        r"\breboot\b",
+    ]]
 
     MAX_CMD_LENGTH = 10_000
 
     _SECRET_RE = re.compile(
-        r'\b(api_?key|apikey|secret|token|password|passwd)\s*[:=]\s*\S+',
+        r'(api_?key|apikey|secret|token|password|passwd)\s*[:=]\s*[^\s]+'
+        r'|-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----[\s\S]*?-----END'
+        r'|eyJ[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+\.[A-Za-z0-9\-_]+',
         re.IGNORECASE,
     )
 
@@ -71,13 +85,13 @@ class SecurityContext:
     def check_command(self, cmd: str) -> CommandVerdict:
         if len(cmd) > self.MAX_CMD_LENGTH:
             return CommandVerdict(False, False, "命令超长，拒绝执行")
-        for pattern in self.BLOCKED_COMMANDS:
-            if pattern in cmd:
-                return CommandVerdict(False, False, f"危险命令被拦截: {pattern}")
-        for pattern in self.DANGEROUS_COMMANDS:
-            if pattern in cmd:
-                return CommandVerdict(True, True, f"中风险命令需确认: {pattern}")
+        for pattern in self._BLOCKED_RE:
+            if pattern.search(cmd):
+                return CommandVerdict(False, False, f"危险命令被拦截: {pattern.pattern}")
+        for pattern in self._DANGEROUS_RE:
+            if pattern.search(cmd):
+                return CommandVerdict(True, True, f"中风险命令需确认: {pattern.pattern}")
         return CommandVerdict(True, False, "")
 
     def sanitize_output(self, text: str) -> str:
-        return self._SECRET_RE.sub(r'\1=***REDACTED***', text)
+        return self._SECRET_RE.sub("***REDACTED***", text)

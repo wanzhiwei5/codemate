@@ -125,6 +125,7 @@ class OpenAiCompatibleProvider(ModelProvider):
                             "delta_reasoning": delta.get("reasoning_content", "") or "",
                             "delta_tool_calls": delta_tool_calls,
                             "finish_reason": choice.get("finish_reason"),
+                            "usage": self._extract_usage(data.get("usage")),
                         }
                 return
             except (httpx.HTTPStatusError, httpx.RequestError) as e:

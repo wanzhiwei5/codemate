@@ -33,11 +33,12 @@ class DeltaToolCall(TypedDict):
     arguments: str
 
 
-class StreamChunk(TypedDict):
+class StreamChunk(TypedDict, total=False):
     delta_content: str
     delta_reasoning: str
     delta_tool_calls: list[DeltaToolCall]
     finish_reason: str | None
+    usage: dict | None
 
 
 class ToolResult(TypedDict):

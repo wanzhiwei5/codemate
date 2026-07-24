@@ -1,5 +1,6 @@
 """run_command — 执行 shell 命令"""
 import os
+import shlex
 import subprocess
 
 from ..core.types import ToolContext, ToolResult
@@ -8,20 +9,28 @@ SENSITIVE_ENV_KEYS = frozenset({
     "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
     "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "GITLAB_TOKEN",
     "SLACK_TOKEN", "DOCKER_API_KEY",
+    "DATABASE_URL", "REDIS_URL", "JWT_SECRET", "PRIVATE_KEY",
+    "PASSWORD", "SECRET_KEY",
 })
+
+MAX_TIMEOUT = 120
 
 
 def clean_env() -> dict[str, str]:
     env = dict(os.environ)
-    for key in SENSITIVE_ENV_KEYS:
-        env.pop(key, None)
+    for key in list(env.keys()):
+        upper = key.upper()
+        if key in SENSITIVE_ENV_KEYS or any(
+            kw in upper for kw in ("SECRET", "TOKEN", "PASSWORD", "API_KEY", "PRIVATE_KEY")
+        ):
+            env.pop(key, None)
     return env
 
 
 async def run_command(args: dict, ctx: ToolContext) -> ToolResult:
     command = args.get("command", "")
     cwd = args.get("cwd", None)
-    timeout = args.get("timeout", 30)
+    timeout = min(args.get("timeout", 30), MAX_TIMEOUT)
 
     security = ctx.get("security")
     if security:
@@ -31,11 +40,19 @@ async def run_command(args: dict, ctx: ToolContext) -> ToolResult:
         if verdict.needs_confirm:
             return ToolResult(ok=False, output=verdict.reason, needs_confirm=True)
 
+    if cwd and security:
+        try:
+            security.safe_resolve_path(cwd)
+        except Exception:
+            return ToolResult(ok=False, output=f"工作目录越界: {cwd}")
+
+    effective_cwd = cwd or (str(security.workspace) if security else os.getcwd())
+
     try:
         result = subprocess.run(
-            command,
-            shell=True,
-            cwd=cwd or (str(security.workspace) if security else os.getcwd()),
+            shlex.split(command) if security else command,
+            shell=security is None,
+            cwd=effective_cwd,
             capture_output=True,
             text=True,
             timeout=timeout,
