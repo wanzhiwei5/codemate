@@ -1,0 +1,13 @@
+services:
+  codemate:
+    build: .
+    working_dir: /workspace
+    volumes:
+      - .:/workspace
+      - ~/.codemate/config.yaml:/root/.codemate/config.yaml:ro
+    environment:
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - DEEPSEEK_BASE_URL=${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      - CODEMENT_EMBEDDINGS=${CODEMENT_EMBEDDINGS:-0}
+    stdin_open: true
+    tty: true
