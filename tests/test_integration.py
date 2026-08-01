@@ -159,6 +159,60 @@ async def test_agent_with_confirm_tool():
 
 
 @pytest.mark.asyncio
+async def test_agent_confirm_tool_triggers_post_tool_once():
+    """确认通过后：预览阶段不触发 on_post_tool，真正执行成功后才触发一次"""
+    class ConfirmOnceTool(ToolProvider):
+        def __init__(self):
+            self.calls = []
+        def definitions(self):
+            return [ToolDef(name="danger", description="Dangerous tool", parameters={})]
+        async def execute(self, name, args, ctx):
+            self.calls.append(args.get("confirm", False))
+            if not args.get("confirm", False):
+                return ToolResult(ok=True, output="preview", needs_confirm=True)
+            return ToolResult(ok=True, output="done")
+
+    class ConfirmingModel(ModelProvider):
+        def __init__(self):
+            self.step = 0
+        async def chat(self, messages, tools):
+            return ModelResponse(content="ok", tool_calls=[], finish_reason="stop", usage=None)
+        async def chat_stream(self, messages, tools):
+            if self.step == 0:
+                self.step += 1
+                yield StreamChunk(
+                    delta_content="", delta_reasoning="",
+                    delta_tool_calls=[
+                        DeltaToolCall(id="c0", index=0, name="danger", arguments="{}"),
+                    ],
+                    finish_reason="tool_calls",
+                )
+            else:
+                yield StreamChunk(
+                    delta_content="done", delta_reasoning="",
+                    delta_tool_calls=[], finish_reason="stop",
+                )
+
+    class ApprovingSink(CollectSink):
+        async def ask_confirmation(self, prompt):
+            return True
+
+    class TrackingService(Service):
+        def __init__(self):
+            self.post_tool_calls = []
+        async def on_post_tool(self, tool_id, name, result):
+            self.post_tool_calls.append(result["output"])
+
+    tool = ConfirmOnceTool()
+    svc = TrackingService()
+    agent = Agent(model=ConfirmingModel(), tools=[tool], sink=ApprovingSink(), services=[svc])
+    ctx = SessionContext(session_id="t7", workspace=Path("/tmp"))
+    await agent.run("do it", ctx)
+    assert tool.calls == [False, True]
+    assert svc.post_tool_calls == ["done"]
+
+
+@pytest.mark.asyncio
 async def test_service_callback_chain():
     """Service callbacks fire in correct order"""
     class TrackingService(Service):

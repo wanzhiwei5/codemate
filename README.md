@@ -43,8 +43,8 @@
 | 敏感文件拦截（.env / id_rsa / .pem 拒绝读写）| 已完成 |
 | Git 自动提交（session 结束 git add + commit）| 已完成 |
 | Token 用量统计（`--verbose` 模式）| 已完成 |
-| MCP 协议（stdio transport + MCPToolProvider）| 已完成 |
-| 跨会话记忆（SQLite + 向量检索 + LLM 摘要压缩）| 已完成 |
+| MCP 协议（stdio / SSE transport，CLI 按配置接入）| 已完成 |
+| 跨会话记忆（SQLite + 向量余弦 + 文本混合检索 + LLM 摘要压缩）| 已完成 |
 | 交互模式多轮对话记忆 | 已完成 |
 
 ## 快速开始
@@ -76,6 +76,13 @@ python -m codemate "记住：项目使用方案 A 解析 URL"
 # 下次启动自动注入相关记忆到上下文
 ```
 
+也可以在 `.codemate/config.yaml` 中开启：`memory.enabled: true`。
+
+### 接入 MCP 服务
+
+在 `.codemate/config.yaml` 中配置 `mcp_servers`，支持 stdio 与 SSE 两种传输，
+启动时自动握手并合并工具列表（详见 `config.example.yaml`）。
+
 ## 项目结构
 
 ```
@@ -102,11 +109,11 @@ codemate/
 │   │   └── _memory.py              # 记忆工具（remember/recall/forget）
 │   ├── memory/                     # 记忆子系统
 │   │   ├── types.py                # MemoryEntry, MemoryQuery
-│   │   ├── repository.py           # MemoryRepository(ABC) + SqliteRepository
+│   │   ├── repository.py           # MemoryRepository(ABC) + SqliteRepository（向量+文本混合检索）
 │   │   ├── manager.py              # MemoryManager
 │   │   └── embedder.py             # Embedder(ABC) + OpenAI/Dummy
 │   ├── mcp/                        # MCP 协议
-│   │   ├── transport.py            # StdioTransport, SseTransport
+│   │   ├── transport.py            # StdioTransport, SseTransport（均已实现）
 │   │   └── client.py               # MCPToolProvider
 │   ├── sinks/
 │   │   └── terminal.py             # TerminalOutput (ANSI 彩色渲染)
@@ -116,14 +123,14 @@ codemate/
 │   │   └── memory_service.py       # MemoryService (记忆注入/压缩)
 │   ├── constants.py                # 纯数据配置
 │   └── repo_map.py                 # 项目结构扫描
-└── tests/                          # 79 个测试
+└── tests/                          # 102 个测试
 ```
 
 ## 测试
 
 ```bash
 pytest tests/ -v
-# 79 passed
+# 102 passed
 ```
 
 ## 配置

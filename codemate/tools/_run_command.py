@@ -31,13 +31,14 @@ async def run_command(args: dict, ctx: ToolContext) -> ToolResult:
     command = args.get("command", "")
     cwd = args.get("cwd", None)
     timeout = min(args.get("timeout", 30), MAX_TIMEOUT)
+    confirmed = bool(args.get("confirm", False))
 
     security = ctx.get("security")
     if security:
         verdict = security.check_command(command)
         if not verdict.allowed:
             return ToolResult(ok=False, output=f"安全拦截: {verdict.reason}")
-        if verdict.needs_confirm:
+        if verdict.needs_confirm and not confirmed:
             return ToolResult(ok=False, output=verdict.reason, needs_confirm=True)
 
     if cwd and security:
@@ -49,9 +50,19 @@ async def run_command(args: dict, ctx: ToolContext) -> ToolResult:
     effective_cwd = cwd or (str(security.workspace) if security else os.getcwd())
 
     try:
+        if security is None:
+            argv: str | list[str] = command
+            use_shell = True
+        elif os.name == "nt":
+            # Windows: CreateProcess 直接解析命令行，避免 POSIX shlex 破坏反斜杠路径
+            argv = command
+            use_shell = False
+        else:
+            argv = shlex.split(command)
+            use_shell = False
         result = subprocess.run(
-            shlex.split(command) if security else command,
-            shell=security is None,
+            argv,
+            shell=use_shell,
             cwd=effective_cwd,
             capture_output=True,
             text=True,

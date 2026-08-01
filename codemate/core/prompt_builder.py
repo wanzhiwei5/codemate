@@ -24,7 +24,11 @@ class PromptBuilder:
         parts: list[str] = []
         parts.append(self._identity_rules())
         parts.append(self._workspace_info(ctx.workspace))
-        repo_map = generate_repo_map(ctx.workspace)
+        repo_map = (
+            generate_repo_map(ctx.workspace)
+            if ctx.config.get("use_repo_map", True)
+            else None
+        )
         if repo_map:
             parts.append(f"## 项目结构概览\n\n{repo_map}")
         parts.append(self._tool_list(tool_defs))

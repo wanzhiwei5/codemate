@@ -72,3 +72,19 @@ def test_build_includes_response_protocol():
     ctx = SessionContext(session_id="s1", workspace=Path("/tmp"))
     result = builder.build(ctx, [], [])
     assert "markdown 代码块" in result
+
+
+def test_build_includes_repo_map_by_default(tmp_path):
+    builder = PromptBuilder()
+    ctx = SessionContext(session_id="s1", workspace=tmp_path)
+    result = builder.build(ctx, [], [])
+    assert "项目结构概览" in result
+
+
+def test_build_skips_repo_map_when_disabled(tmp_path):
+    builder = PromptBuilder()
+    ctx = SessionContext(
+        session_id="s1", workspace=tmp_path, config={"use_repo_map": False},
+    )
+    result = builder.build(ctx, [], [])
+    assert "项目结构概览" not in result

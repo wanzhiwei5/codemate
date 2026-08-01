@@ -13,3 +13,14 @@ memory:
 git:
   auto_commit: false
   auto_push: false
+
+# MCP 服务（可多个），transport 支持 stdio / sse
+mcp_servers:
+  filesystem:
+    transport: stdio
+    command: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "."]
+  # remote:
+  #   transport: sse
+  #   url: "https://mcp.example.com/sse"
+  #   headers:
+  #     Authorization: "Bearer xxx"

@@ -16,6 +16,7 @@ DEFAULTS: dict = {
     "tool_timeout": 30,
     "memory": {"enabled": False},
     "git": {"auto_commit": False, "auto_push": False},
+    "mcp_servers": {},
 }
 
 

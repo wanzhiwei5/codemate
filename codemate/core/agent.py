@@ -181,6 +181,8 @@ class Agent:
                         results[i] = (tc, result)
                         if result["ok"]:
                             self.sink.on_tool_result(tc["id"], tc["name"], result)
+                            for svc in self.services:
+                                await svc.on_post_tool(tc["id"], tc["name"], result)
                     else:
                         results[i] = (tc, ToolResult(ok=False, output="用户取消操作"))
                         self.sink.on_tool_error(tc["id"], tc["name"], Exception("用户取消"))
@@ -252,11 +254,11 @@ class Agent:
                     self._dispatch_tool(name, args, tool_ctx),
                     timeout=ctx.config.get("tool_timeout", 30),
                 )
-                if result["ok"]:
+                if result["ok"] and not result.get("needs_confirm", False):
                     self.sink.on_tool_result(tool_id, name, result)
                     for svc in self.services:
                         await svc.on_post_tool(tool_id, name, result)
-                else:
+                elif not result["ok"]:
                     self.sink.on_tool_error(tool_id, name, Exception(result["output"]))
                     for svc in self.services:
                         await svc.on_tool_error(tool_id, name, Exception(result["output"]))

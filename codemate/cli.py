@@ -10,12 +10,16 @@ from pathlib import Path
 
 from .config import load_config
 from .core.agent import Agent
+from .core.protocols import ToolProvider
 from .core.security import SecurityContext
 from .core.types import SessionContext
+from .mcp.client import MCPToolProvider
+from .mcp.transport import McpTransport, SseTransport, StdioTransport
 from .memory.embedder import OpenAIEmbedder
 from .memory.manager import MemoryManager
 from .memory.repository import SqliteRepository
 from .models.openai_compatible import OpenAiCompatibleProvider
+from .services.git import GitService
 from .services.memory_service import MemoryService
 from .services.telemetry import TelemetryService
 from .sinks.terminal import TerminalOutput
@@ -39,6 +43,27 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     setup_logging(args.verbose)
+    asyncio.run(_run(args))
+
+
+def build_mcp_provider(name: str, cfg: dict) -> MCPToolProvider:
+    """根据配置构造 MCP 工具提供者（stdio / sse 两种传输）。"""
+    transport_type = cfg.get("transport", "stdio")
+    transport: McpTransport
+    if transport_type == "sse":
+        url = cfg.get("url")
+        if not url:
+            raise ValueError(f"MCP 服务 {name}: SSE 传输需要 url 配置")
+        transport = SseTransport(url, headers=cfg.get("headers", {}))
+    else:
+        command = cfg.get("command")
+        if not command:
+            raise ValueError(f"MCP 服务 {name}: stdio 传输需要 command 配置")
+        transport = StdioTransport(command, env=cfg.get("env"))
+    return MCPToolProvider(transport)
+
+
+async def _run(args: argparse.Namespace) -> None:
     workspace = Path.cwd()
     session_id = os.urandom(4).hex()
 
@@ -52,17 +77,39 @@ def main() -> None:
 
     api_key = os.environ.get("DEEPSEEK_API_KEY")
     if not api_key:
-        print("错误: 请设置环境变量 DEEPSEEK_API_KEY"); sys.exit(1)
+        print("错误: 请设置环境变量 DEEPSEEK_API_KEY")
+        sys.exit(1)
 
     base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
 
     model = OpenAiCompatibleProvider(base_url=base_url, api_key=api_key, model=config["model"])
-    tools = [BuiltinToolProvider()]
+    tools: list[ToolProvider] = [BuiltinToolProvider()]
     sink = TerminalOutput()
-    services = [TelemetryService()]
+    services: list = [TelemetryService()]
+    if config["git"]["auto_commit"]:
+        services.append(GitService(
+            auto_commit=True,
+            auto_push=config["git"].get("auto_push", False),
+        ))
     security = SecurityContext(workspace)
 
-    if os.environ.get("CODEMENT_EMBEDDINGS"):
+    # MCP 服务接线：启动失败仅告警，不阻塞主流程
+    mcp_providers: list[MCPToolProvider] = []
+    for name, cfg in (config.get("mcp_servers") or {}).items():
+        try:
+            provider = build_mcp_provider(name, cfg)
+            await provider.start()
+            tools.append(provider)
+            mcp_providers.append(provider)
+            logger.info("MCP 服务 %s 已连接（%d 个工具）", name, len(provider.definitions()))
+        except Exception as exc:
+            print(f"警告: MCP 服务 {name} 启动失败: {exc}")
+
+    memory_enabled = (
+        os.environ.get("CODEMENT_EMBEDDINGS") == "1"
+        or config.get("memory", {}).get("enabled", False)
+    )
+    if memory_enabled:
         repo = SqliteRepository(".codemate/memory.db")
         embedder = OpenAIEmbedder(base_url, api_key)
         manager = MemoryManager(repo, embedder)
@@ -73,10 +120,17 @@ def main() -> None:
     agent = Agent(model, tools, sink, services, security_context=security, memory_manager=manager)
 
     prompt = " ".join(args.prompt) if args.prompt else None
-    if prompt:
-        asyncio.run(agent.run(prompt, ctx))
-    else:
-        asyncio.run(interactive_loop(agent, ctx))
+    try:
+        if prompt:
+            await agent.run(prompt, ctx)
+        else:
+            await interactive_loop(agent, ctx)
+    finally:
+        for provider in mcp_providers:
+            try:
+                await provider.close()
+            except Exception:
+                pass
 
 
 async def interactive_loop(agent: Agent, base_ctx: SessionContext) -> None:
